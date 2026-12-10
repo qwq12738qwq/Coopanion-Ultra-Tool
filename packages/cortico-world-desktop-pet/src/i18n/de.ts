@@ -229,6 +229,46 @@ const de: Translation<PetText> = {
     unknownMethod: (name: string) => `Unbekannte Methode ${name}`,
   },
 
+  mcpPanel: {
+    title: 'MCP-Werkzeuge',
+    add: 'Hinzufügen',
+    more: 'Weitere Aktionen',
+    tools: 'Werkzeuge',
+    status: { ready: 'Läuft', starting: 'Startet', error: 'Fehler', stopped: 'Gestoppt' },
+    owner: { pet: 'Vom Haustier registriert', user: 'Von mir installiert' },
+    toolCount: (n: number) => `${n} Werkzeug${n === 1 ? '' : 'e'}`,
+    empty: 'Noch kein MCP-Dienst. Klicke auf „Hinzufügen“, um einen zu installieren.',
+    uninstall: 'Deinstallieren',
+    enable: 'Aktivieren',
+    disable: 'Deaktivieren',
+    cancel: 'Abbrechen',
+
+    addTitle: 'MCP-Dienst hinzufügen',
+    specLabel: 'npm-Paketname',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: 'Startargumente',
+    argsPlaceholder: 'Optional, durch Leerzeichen getrennt',
+    argsNote: 'Die Argumente gehen unverändert an den Dienstprozess und werden an Leerzeichen getrennt.',
+    install: 'Installieren',
+
+    callTitle: (name: string) => `${name} aufrufen`,
+    callArgsLabel: 'Argumente (JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: 'Die Argumente sind kein gültiges JSON.',
+    callArgsNotObject: 'Die Argumente müssen ein JSON-Objekt sein.',
+    callNoResult: '(keine Ausgabe)',
+    callNoResultBad: 'Der Aufruf ist fehlgeschlagen, und der Dienst nennt keinen Grund.',
+    run: 'Aufrufen',
+
+    secretNeeds: (name: string) => `Schlüssel ${name} erforderlich`,
+    secretSave: 'Speichern',
+
+    uninstallTitle: (name: string) => `${name} deinstallieren?`,
+    uninstallBody: 'Der Dienstordner wird gelöscht, und seine Werkzeuge verschwinden mit ihm aus der Werkzeugliste.',
+
+    reloadPending: 'Ein Dienst wurde gerade registriert; seine Werkzeuge sind noch nicht in der Werkzeugliste dieser Runde.',
+  },
+
   config: {
     group: 'Desktop-Haustier',
     soundGroup: 'Töne',

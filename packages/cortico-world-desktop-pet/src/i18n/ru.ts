@@ -235,6 +235,51 @@ const ru: Translation<PetText> = {
     unknownMethod: (name: string) => `Неизвестный метод ${name}`,
   },
 
+  mcpPanel: {
+    title: 'Инструменты MCP',
+    add: 'Добавить',
+    more: 'Другие действия',
+    tools: 'Инструменты',
+    status: { ready: 'Работает', starting: 'Запускается', error: 'Ошибка', stopped: 'Остановлен' },
+    owner: { pet: 'Зарегистрирован питомцем', user: 'Установлен мной' },
+    toolCount: (n: number) => {
+      const tens = n % 100;
+      const ones = n % 10;
+      const word = ones === 1 && tens !== 11 ? 'инструмент' : ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) ? 'инструмента' : 'инструментов';
+      return `${n} ${word}`;
+    },
+    empty: 'Сервисов MCP пока нет. Нажмите «Добавить», чтобы установить один.',
+    uninstall: 'Удалить',
+    enable: 'Включить',
+    disable: 'Выключить',
+    cancel: 'Отмена',
+
+    addTitle: 'Добавить сервис MCP',
+    specLabel: 'Имя пакета npm',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: 'Аргументы запуска',
+    argsPlaceholder: 'Необязательно, через пробел',
+    argsNote: 'Аргументы передаются процессу сервиса как введены, с разбиением по пробелам.',
+    install: 'Установить',
+
+    callTitle: (name: string) => `Вызов ${name}`,
+    callArgsLabel: 'Аргументы (JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: 'Аргументы не являются допустимым JSON.',
+    callArgsNotObject: 'Аргументы должны быть объектом JSON.',
+    callNoResult: '(нет вывода)',
+    callNoResultBad: 'Вызов не удался, и сервис не указал причину.',
+    run: 'Вызвать',
+
+    secretNeeds: (name: string) => `Нужен ключ ${name}`,
+    secretSave: 'Сохранить',
+
+    uninstallTitle: (name: string) => `Удалить ${name}?`,
+    uninstallBody: 'Папка сервиса будет удалена, и его инструменты исчезнут из списка вместе с ней.',
+
+    reloadPending: 'Сервис только что зарегистрировался; его инструменты ещё не попали в список этого хода.',
+  },
+
   config: {
     group: 'Настольный питомец',
     soundGroup: 'Звуки',

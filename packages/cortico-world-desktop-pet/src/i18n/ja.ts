@@ -229,6 +229,46 @@ const ja: Translation<PetText> = {
     unknownMethod: (name: string) => `不明なメソッド ${name}`,
   },
 
+  mcpPanel: {
+    title: 'MCP ツール',
+    add: '追加',
+    more: 'その他の操作',
+    tools: 'ツール',
+    status: { ready: '実行中', starting: '起動中', error: 'エラー', stopped: '停止' },
+    owner: { pet: 'ペットが登録', user: '自分でインストール' },
+    toolCount: (n: number) => `${n} 個のツール`,
+    empty: 'MCP サービスはまだありません。「追加」からインストールしてください。',
+    uninstall: 'アンインストール',
+    enable: '有効にする',
+    disable: '無効にする',
+    cancel: 'キャンセル',
+
+    addTitle: 'MCP サービスを追加',
+    specLabel: 'npm パッケージ名',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: '起動引数',
+    argsPlaceholder: '任意、スペース区切り',
+    argsNote: '引数はそのままサービスプロセスに渡され、スペースで分割されます。',
+    install: 'インストール',
+
+    callTitle: (name: string) => `${name} を呼び出す`,
+    callArgsLabel: '引数（JSON）',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: '引数が正しい JSON ではありません。',
+    callArgsNotObject: '引数は JSON オブジェクトにしてください。',
+    callNoResult: '（出力なし）',
+    callNoResultBad: '呼び出しに失敗しました。サービスは理由を示していません。',
+    run: '呼び出す',
+
+    secretNeeds: (name: string) => `キー ${name} が必要`,
+    secretSave: '保存',
+
+    uninstallTitle: (name: string) => `${name} をアンインストールしますか？`,
+    uninstallBody: 'サービスのフォルダーは削除され、そのツールもツール一覧から消えます。',
+
+    reloadPending: '登録されたばかりのサービスがあり、ツールはまだ今回のツール一覧に入っていません。',
+  },
+
   config: {
     group: 'デスクトップペット',
     soundGroup: 'サウンド',

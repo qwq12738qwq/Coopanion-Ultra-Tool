@@ -1,8 +1,8 @@
 import { actionProblem, listProblem } from '../../../../shared/ui/problem.ts';
 /**
- * Console panels for the desktop pet: `pet` (window, dressing, window runtime) and `voice`
+ * Console panels for the desktop pet: `pet` (window, dressing, window runtime), `voice`
  * (recognition engine, the FunASR or Whisper model download or the transcription service's settings (api-rows.ts),
- * microphone level, recognized lines). Data goes
+ * microphone level, recognized lines) and `mcp` (the MCP services and their tools, mcp-panel.ts). Data goes
  * through `ctx.invoke`, the level meter through `ctx.stream('voice')`. Text is the World's table
  * (src/i18n) for the console's language.
  */
@@ -12,6 +12,7 @@ import { describeHostReason, type HostReason } from '../host-reason.ts';
 import { captureKey, PRESSES, splitTaps, withTaps } from './key-capture.ts';
 import { apiRows, type ApiState } from './api-rows.ts';
 import { hostFrameDressDialogs } from './dress-dialog.ts';
+import mcpPanel from './mcp-panel.ts';
 import './style.css';
 
 interface Artifact { phase: 'absent' | 'working' | 'ready' | 'error'; path: string; done: number; total: number | null; detail: string | null }
@@ -458,5 +459,5 @@ const voicePanel: WebUiPanel = {
   },
 };
 
-const bundle: WebUiClientBundle = { panels: { pet: petPanel, voice: voicePanel } };
+const bundle: WebUiClientBundle = { panels: { pet: petPanel, voice: voicePanel, mcp: mcpPanel } };
 export default bundle;

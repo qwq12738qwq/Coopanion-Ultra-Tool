@@ -229,6 +229,46 @@ const ptBR: Translation<PetText> = {
     unknownMethod: (name: string) => `Método desconhecido ${name}`,
   },
 
+  mcpPanel: {
+    title: 'Ferramentas MCP',
+    add: 'Adicionar',
+    more: 'Mais ações',
+    tools: 'Ferramentas',
+    status: { ready: 'Em execução', starting: 'Iniciando', error: 'Erro', stopped: 'Parado' },
+    owner: { pet: 'Registrado pelo pet', user: 'Instalado por mim' },
+    toolCount: (n: number) => `${n} ferramenta${n === 1 ? '' : 's'}`,
+    empty: 'Ainda não há nenhum serviço MCP. Clique em “Adicionar” para instalar um.',
+    uninstall: 'Desinstalar',
+    enable: 'Ativar',
+    disable: 'Desativar',
+    cancel: 'Cancelar',
+
+    addTitle: 'Adicionar um serviço MCP',
+    specLabel: 'Nome do pacote npm',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: 'Argumentos de inicialização',
+    argsPlaceholder: 'Opcional, separados por espaços',
+    argsNote: 'Os argumentos vão para o processo do serviço como digitados, separados por espaços.',
+    install: 'Instalar',
+
+    callTitle: (name: string) => `Chamar ${name}`,
+    callArgsLabel: 'Argumentos (JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: 'Os argumentos não são um JSON válido.',
+    callArgsNotObject: 'Os argumentos precisam ser um objeto JSON.',
+    callNoResult: '(sem saída)',
+    callNoResultBad: 'A chamada falhou e o serviço não informou o motivo.',
+    run: 'Chamar',
+
+    secretNeeds: (name: string) => `Chave ${name} necessária`,
+    secretSave: 'Salvar',
+
+    uninstallTitle: (name: string) => `Desinstalar ${name}?`,
+    uninstallBody: 'A pasta do serviço é excluída, e as ferramentas dele saem da lista junto.',
+
+    reloadPending: 'Um serviço acabou de se registrar; as ferramentas dele ainda não estão na lista deste turno.',
+  },
+
   config: {
     group: 'Pet de área de trabalho',
     soundGroup: 'Sons',

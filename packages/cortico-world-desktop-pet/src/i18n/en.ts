@@ -240,6 +240,7 @@ const en: PetText = {
     panels: {
       pet: { title: 'Desktop pet', description: 'The window, the dress and the window runtime.' },
       voice: { title: 'Voice input', description: 'Recognition engine, input level and what was heard.' },
+      mcp: { title: 'MCP tools', description: 'MCP services, their tools and calls.' },
     },
     envPrompt: { title: 'Desktop pet environment', description: "Describes the pet's body, tools and input events." },
     vars: {
@@ -253,9 +254,67 @@ const en: PetText = {
       'pet.chat': 'A note on the chat page when the app has one; empty otherwise',
       'pet.reply': 'A line telling the bot which language to talk in when the app language is neither Simplified Chinese nor English; empty otherwise',
       'pet.cua': 'The computer use part: screenshot coordinates, when the person is asked first, and staying out of their way; empty while computer use is off',
+      'pet.mcp': 'The MCP services and their tools, and which of them the bot may add or remove itself; empty with no service',
     },
     noGuide: 'This app has no introduction',
     unknownMethod: (name: string) => `Unknown method ${name}`,
+  },
+
+  /** The MCP panel: the line beside a control whose method did not run. */
+  mcp: {
+    off: 'This app does not turn MCP on',
+    failed: 'The change was not made',
+    specEmpty: 'The program or package to install is empty',
+    toolEmpty: 'The tool name is empty',
+    secretName: 'The key name is empty',
+    noSecretStore: 'This app does not keep MCP keys',
+  },
+
+  /** The MCP panel: its title, buttons, forms and call drawer. */
+  mcpPanel: {
+    title: 'MCP tools',
+    add: 'Add',
+    /** The accessible name of the "⋯" button. */
+    more: 'More actions',
+    tools: 'Tools',
+    status: { ready: 'Running', starting: 'Starting', error: 'Error', stopped: 'Stopped' },
+    owner: { pet: 'Registered by the pet', user: 'Installed by me' },
+    toolCount: (n: number) => `${n} ${n === 1 ? 'tool' : 'tools'}`,
+    empty: 'No MCP service yet. Click "Add" to install one.',
+    uninstall: 'Uninstall',
+    enable: 'Enable',
+    disable: 'Disable',
+    cancel: 'Cancel',
+
+    /** The add form. */
+    addTitle: 'Add an MCP service',
+    specLabel: 'npm package name',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: 'Launch arguments',
+    argsPlaceholder: 'Optional, separated by spaces',
+    argsNote: 'The arguments go to the service process as typed, split on spaces.',
+    install: 'Install',
+
+    /** The call drawer. */
+    callTitle: (name: string) => `Call ${name}`,
+    callArgsLabel: 'Arguments (JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: 'The arguments are not valid JSON.',
+    callArgsNotObject: 'The arguments must be a JSON object.',
+    /** What the drawer says when the service answers without text. */
+    callNoResult: '(no output)',
+    callNoResultBad: 'The call failed and the service gave no reason.',
+    run: 'Call',
+
+    /** Keys: only the ones still missing are named; saved values are never echoed. */
+    secretNeeds: (name: string) => `Key ${name} required`,
+    secretSave: 'Save',
+
+    uninstallTitle: (name: string) => `Uninstall ${name}?`,
+    uninstallBody: 'The service folder is deleted, and its tools leave the tool list with it.',
+
+    /** A tool the pet registered is not in this turn's tool list yet. */
+    reloadPending: "A service just registered; its tools are not in this turn's tool list yet.",
   },
 
   /** The console's settings (the World page and settings in advanced mode). */
@@ -280,7 +339,7 @@ const en: PetText = {
     bubbleSpeed: { title: 'Bubble speed', description: "How fast the pet's bubbles type out and how long they stay on automatic, 1 being the default; higher is faster." },
     sayBubbleHoldSec: { title: 'Speech bubble duration', description: 'Seconds each part of a line stays once typed out; 0 = automatic, by its length and the bubble speed.' },
     glow: { title: 'Outer glow', description: "How many pixels the light glow around the pet reaches when Coo's colors match the background; 0 turns it off." },
-    frameRate: { title: 'Frame rate', description: 'Frames a second while the pet walks, is carried or jumps; 0 follows the display. Above the display\'s refresh rate the display\'s rate applies. The Habits page offers 60, 120, 144 and Unlimited.' },
+    frameRate: { title: 'Frame rate', description: 'Frames a second while the pet walks, is carried or jumps; 0 follows the display. Above the display\'s refresh rate the display\'s rate applies. The Habits page offers 30, 60, 120, 144 and Unlimited.' },
     lockFrameRate: { title: 'Lock frame rate', description: 'Draws the pet at the frame rate at rest too. When off, it drops to 30 frames a second while standing, sitting or asleep.' },
     motion: { title: "Motion", description: "How much the interface moves, in the settings window and the pet window: system follows the system's reduced-motion setting (low when it asks for less, high otherwise), low keeps only colour changes and loading indicators, medium drops bounces and decorative motion, high keeps everything. Coo's own movement is not affected; see roam." },
     fade: { title: "Transparency", description: "How see-through the pet is: 0 is opaque, up to 95%, in steps of 5%." },

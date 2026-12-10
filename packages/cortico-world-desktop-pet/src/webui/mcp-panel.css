@@ -1,0 +1,125 @@
+/* 「MCP 工具」面板的样式。面板 bundle 可能在没有 console 变量的环境里渲染（浏览器里单开一面板），
+   所以每个变量都带兜底值（同 style.css 的做法）。
+
+   两枚归属色是本面板自己的身份，不与 --warn 共用：后者已经是「需要留意」的意思。 */
+:root {
+  --mcp-by-pet: #c2662a;
+  --mcp-by-user: #4a9d6e;
+}
+:root[data-color-mode="dark"] {
+  --mcp-by-pet: #e8925a;
+  --mcp-by-user: #6fc18f;
+}
+
+.mcp-panel { display: flex; flex-direction: column; min-width: 0; }
+.mcp-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.mcp-title { flex: 1; min-width: 0; margin: 0; font: 600 15px/1.4 var(--sans, system-ui); color: var(--ink, #1b1a1e); }
+/* 一条横线把标题和卡片分开，与 .connection-card 的列表头一致 */
+.mcp-rule { height: 1px; margin: 0 0 14px; background: var(--border, #e3e4e3); }
+/* 读失败时用 shared/ui/problem.css 的 .extension-list-problem，它自带外框，这里只留间距 */
+.mcp-readerror:empty { display: none; }
+.mcp-readerror { margin-bottom: 12px; }
+.mcp-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ink-soft, #5c5c60); }
+.mcp-note.warn { color: var(--warn, #96743b); }
+
+/* 一个服务一张卡，窄了自动落成单列；卡片各自对齐到网格顶边，高度互不影响。 */
+.mcp-list {
+  display: grid; gap: 12px; min-width: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  align-items: start;
+}
+
+/* 卡片：白底、悬停上浮一点；归属色只给标题旁那枚小标签。 */
+.mcp-card {
+  --mcp-owner: var(--mcp-by-user, #4a9d6e);
+  position: relative; min-width: 0; padding: 14px; border: 1px solid var(--border, #e3e4e3); border-radius: 12px;
+  background: var(--sheet, #fbfbfb);
+  transition: border-color var(--motion-fast, 150ms), box-shadow var(--motion-base, 200ms), transform var(--motion-base, 200ms) var(--motion-out, cubic-bezier(.32, .72, 0, 1));
+}
+.mcp-card[data-owner="pet"] { --mcp-owner: var(--mcp-by-pet, #c2662a); }
+.mcp-card:hover { border-color: var(--line-strong, #aeb0ae); box-shadow: 0 8px 20px -14px var(--shadow-strong, rgb(27 26 30 / .2)); transform: translateY(-1px); }
+
+/* 标题一行：名字 · 归属，状态靠右。 */
+.mcp-head-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.mcp-name { min-width: 0; font: 700 17px/1.3 var(--sans, system-ui); color: var(--ink, #1b1a1e); overflow-wrap: anywhere; }
+.mcp-sep { flex: none; color: var(--ink-dim, #8b8b8f); }
+
+/* 归属小标签：全卡唯一带归属色的地方，一枚标签而不是一行字。 */
+.mcp-owner {
+  flex: none; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--mcp-owner) 45%, transparent);
+  background: color-mix(in srgb, var(--mcp-owner) 12%, var(--sheet, #fbfbfb));
+  font: 11px/1.6 var(--sans, system-ui); color: var(--mcp-owner); white-space: nowrap;
+}
+
+.mcp-status { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: auto; font-size: 12px; color: var(--ink-soft, #5c5c60); }
+.mcp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-dim, #8b8b8f); flex: none; }
+.mcp-status[data-state="ready"] .mcp-dot { background: var(--ok, #19815e); }
+.mcp-status[data-state="starting"] .mcp-dot { background: var(--warn, #96743b); }
+.mcp-status[data-state="error"] .mcp-dot { background: var(--danger, #b45950); }
+.mcp-status[data-state="error"] { color: var(--danger, #b45950); }
+
+.mcp-desc { margin: 6px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-soft, #5c5c60); overflow-wrap: anywhere; }
+.mcp-meta { margin: 8px 0 0; font: 12px/1.5 var(--mono, ui-monospace, monospace); color: var(--ink-dim, #8b8b8f); overflow-wrap: anywhere; }
+.mcp-meta .mcp-count { font-family: var(--sans, system-ui); }
+/* 运行出错时的原因，跟状态同一行读不完就换到下一行 */
+.mcp-reason { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--danger, #b45950); overflow-wrap: anywhere; }
+
+.mcp-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+
+/* 「⋯」的菜单贴着按钮右缘落下，盖在卡面上（卡片是自己的定位上下文）。 */
+.mcp-menu {
+  position: absolute; right: 8px; z-index: 5; display: grid; min-width: 7.5em;
+  padding: 4px; border: 1px solid var(--border, #e3e4e3); border-radius: 8px;
+  background: var(--sheet, #fbfbfb); box-shadow: 0 10px 24px -16px var(--shadow-strong, rgb(27 26 30 / .2));
+}
+.mcp-menu[hidden] { display: none; }
+.mcp-menuitem {
+  min-width: 0; padding: 6px 10px; border: 0; border-radius: 5px; background: none;
+  font: 13px/1.5 var(--sans, system-ui); color: var(--ink-soft, #5c5c60);
+  text-align: left; cursor: pointer;
+}
+.mcp-menuitem:hover { background: var(--sheet-2, #f2f3f2); color: var(--ink, #1b1a1e); }
+.mcp-menuitem.danger { color: var(--danger, #b45950); }
+.mcp-menuitem.danger:hover { background: color-mix(in srgb, var(--danger, #b45950) 9%, transparent); }
+
+/* 工具默认折叠：外层 0fr → 1fr，内层裁切，高度不用测量。 */
+.mcp-tools { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--motion-base, 200ms) var(--motion-out, cubic-bezier(.32, .72, 0, 1)); }
+.mcp-card.is-open .mcp-tools { grid-template-rows: 1fr; }
+.mcp-toolsclip { min-height: 0; overflow: hidden; }
+.mcp-tool { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 7px 0; border-top: 1px solid var(--border, #e3e4e3); }
+.mcp-toolsclip > .mcp-tool:first-child { margin-top: 10px; }
+.mcp-toolname { flex: none; max-width: 62%; font: 12px/1.5 var(--mono, ui-monospace, monospace); color: var(--ink, #1b1a1e); overflow-wrap: anywhere; }
+.mcp-tooldesc { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--ink-soft, #5c5c60); overflow-wrap: anywhere; }
+.mcp-call { flex: none; }
+.mcp-toolsempty { margin: 10px 0 0; font-size: 12px; color: var(--ink-dim, #8b8b8f); }
+
+/* 需要密钥的服务：一行一个名字，值只写不回显。 */
+.mcp-secret { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 8px; }
+.mcp-secret > .mcp-secretname { flex: none; font: 12px/1.5 var(--mono, ui-monospace, monospace); color: var(--ink-soft, #5c5c60); }
+.mcp-secret > input { flex: 1; min-width: 0; }
+.mcp-secret > .mcp-secret-save { flex: none; }
+
+/* 添加表单与调用抽屉。 */
+.mcp-form { display: grid; gap: 12px; }
+.mcp-form > label { display: grid; gap: 5px; font-size: 13px; color: var(--ink-soft, #5c5c60); }
+.mcp-form > label > input { width: 100%; }
+.mcp-form-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-dim, #8b8b8f); }
+.mcp-form-error { margin: 0; font-size: 12px; line-height: 1.5; color: var(--danger, #b45950); overflow-wrap: anywhere; }
+.mcp-form-error:empty { display: none; }
+.mcp-form-args { width: 100%; min-height: 8em; resize: vertical; }
+.mcp-form-bar { display: flex; justify-content: flex-end; gap: 8px; }
+
+.mcp-result {
+  margin: 0; max-height: 15em; overflow: auto; padding: 10px 12px;
+  border: 1px solid var(--border, #e3e4e3); border-radius: 8px; background: var(--sheet-2, #f2f3f2);
+  font: 12px/1.55 var(--mono, ui-monospace, monospace); color: var(--ink, #1b1a1e);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.mcp-result:empty { display: none; }
+.mcp-result.bad { color: var(--danger, #b45950); }
+
+/* 低动态：折叠瞬时完成，卡片不再上浮。 */
+:where(:root[data-motion="low"]) .mcp-tools,
+:where(:root[data-motion="low"]) .mcp-card { transition: none; }
+:where(:root[data-motion="low"]) .mcp-card:hover { transform: none; }

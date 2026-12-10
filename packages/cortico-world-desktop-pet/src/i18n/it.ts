@@ -229,6 +229,46 @@ const it: Translation<PetText> = {
     unknownMethod: (name: string) => `Metodo sconosciuto ${name}`,
   },
 
+  mcpPanel: {
+    title: 'Strumenti MCP',
+    add: 'Aggiungi',
+    more: 'Altre azioni',
+    tools: 'Strumenti',
+    status: { ready: 'In esecuzione', starting: 'Avvio', error: 'Errore', stopped: 'Fermato' },
+    owner: { pet: 'Registrato dall’animaletto', user: 'Installato da me' },
+    toolCount: (n: number) => `${n} strument${n === 1 ? 'o' : 'i'}`,
+    empty: 'Nessun servizio MCP per ora. Fai clic su «Aggiungi» per installarne uno.',
+    uninstall: 'Disinstalla',
+    enable: 'Attiva',
+    disable: 'Disattiva',
+    cancel: 'Annulla',
+
+    addTitle: 'Aggiungi un servizio MCP',
+    specLabel: 'Nome del pacchetto npm',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: 'Argomenti di avvio',
+    argsPlaceholder: 'Facoltativo, separati da spazi',
+    argsNote: 'Gli argomenti vengono passati così come sono al processo del servizio, separati sugli spazi.',
+    install: 'Installa',
+
+    callTitle: (name: string) => `Chiama ${name}`,
+    callArgsLabel: 'Argomenti (JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: 'Gli argomenti non sono JSON valido.',
+    callArgsNotObject: 'Gli argomenti devono essere un oggetto JSON.',
+    callNoResult: '(nessun output)',
+    callNoResultBad: 'La chiamata è fallita e il servizio non ne indica il motivo.',
+    run: 'Chiama',
+
+    secretNeeds: (name: string) => `Serve la chiave ${name}`,
+    secretSave: 'Salva',
+
+    uninstallTitle: (name: string) => `Disinstallare ${name}?`,
+    uninstallBody: 'La cartella del servizio viene eliminata, e i suoi strumenti spariscono con essa dall’elenco.',
+
+    reloadPending: 'Un servizio è appena stato registrato; i suoi strumenti non sono ancora nell’elenco di questo turno.',
+  },
+
   config: {
     group: 'Animaletto da desktop',
     soundGroup: 'Suoni',

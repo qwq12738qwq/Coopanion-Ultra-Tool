@@ -229,6 +229,46 @@ const ko: Translation<PetText> = {
     unknownMethod: (name: string) => `알 수 없는 메서드 ${name}`,
   },
 
+  mcpPanel: {
+    title: 'MCP 도구',
+    add: '추가',
+    more: '더 많은 작업',
+    tools: '도구',
+    status: { ready: '실행 중', starting: '시작 중', error: '오류', stopped: '중지됨' },
+    owner: { pet: '펫이 등록', user: '내가 설치함' },
+    toolCount: (n: number) => `도구 ${n}개`,
+    empty: '아직 MCP 서비스가 없습니다. 「추가」를 눌러 하나 설치하세요.',
+    uninstall: '제거',
+    enable: '사용',
+    disable: '사용 안 함',
+    cancel: '취소',
+
+    addTitle: 'MCP 서비스 추가',
+    specLabel: 'npm 패키지 이름',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: '실행 인수',
+    argsPlaceholder: '선택 사항, 공백으로 구분',
+    argsNote: '인수는 입력한 그대로 서비스 프로세스에 전달되며 공백으로 나뉩니다.',
+    install: '설치',
+
+    callTitle: (name: string) => `${name} 호출`,
+    callArgsLabel: '인수(JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: '인수가 올바른 JSON이 아닙니다.',
+    callArgsNotObject: '인수는 JSON 객체여야 합니다.',
+    callNoResult: '(출력 없음)',
+    callNoResultBad: '호출에 실패했고 서비스가 이유를 밝히지 않았습니다.',
+    run: '호출',
+
+    secretNeeds: (name: string) => `키 ${name} 필요`,
+    secretSave: '저장',
+
+    uninstallTitle: (name: string) => `${name} 제거할까요?`,
+    uninstallBody: '서비스 폴더가 삭제되고 그 도구도 도구 목록에서 사라집니다.',
+
+    reloadPending: '방금 등록된 서비스가 있어 도구가 아직 이번 턴의 도구 목록에 없습니다.',
+  },
+
   config: {
     group: '데스크톱 펫',
     soundGroup: '효과음',

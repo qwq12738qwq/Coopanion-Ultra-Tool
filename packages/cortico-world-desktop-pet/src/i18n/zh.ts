@@ -238,7 +238,9 @@ export default {
     panels: {
       pet: { title: '桌宠', description: '窗口、装扮与窗口运行时。' },
       voice: { title: '语音输入', description: '识别引擎、电平与识别结果。' },
-    } as Record<'pet' | 'voice', { title: string; description: string }>,
+      mcp: { title: 'MCP 工具', description: 'MCP 服务、工具与调用。' },
+    // a language may translate only some panels: the rest read zh's and en's whole group
+    } as Record<string, { title: string; description: string }>,
     envPrompt: { title: '桌宠环境', description: '描述桌宠的身体、工具与输入事件。' },
     vars: {
       'pet.user': '对使用者的称呼',
@@ -251,9 +253,67 @@ export default {
       'pet.chat': '应用提供对话页时，对它的说明；没有时为空',
       'pet.reply': '应用语言既不是简体中文也不是英文时，让 bot 用那种语言说话的一句；否则为空',
       'pet.cua': '电脑操作一节：截图坐标、何时先询问使用者、让位规则；电脑操作关闭时为空',
+      'pet.mcp': 'MCP 服务与它们的工具，以及哪些能由 bot 自己增删；没有服务时为空',
     } as Record<string, string>,
     noGuide: '这个应用没有引导',
     unknownMethod: (name: string) => `未知方法 ${name}`,
+  },
+
+  /** MCP 面板:方法没能执行时按钮旁的那句话 */
+  mcp: {
+    off: '这个应用没有启用 MCP',
+    failed: '这次改动没有生效',
+    specEmpty: '要安装的程序或包名是空的',
+    toolEmpty: '工具名是空的',
+    secretName: '密钥名是空的',
+    noSecretStore: '这个应用不保存 MCP 密钥',
+  },
+
+  /** MCP 面板:标题、按钮、表单与调用抽屉 */
+  mcpPanel: {
+    title: 'MCP 工具',
+    add: '添加',
+    /** 「⋯」按钮的可读名 */
+    more: '更多操作',
+    tools: '工具',
+    status: { ready: '运行中', starting: '启动中', error: '出错', stopped: '已停止' },
+    owner: { pet: '桌宠注册', user: '我安装的' },
+    toolCount: (n: number) => `${n} 个工具`,
+    empty: '还没有 MCP 服务。点「添加」安装一个。',
+    uninstall: '卸载',
+    enable: '启用',
+    disable: '停用',
+    cancel: '取消',
+
+    /** 添加表单 */
+    addTitle: '添加 MCP 服务',
+    specLabel: 'npm 包名',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: '启动参数',
+    argsPlaceholder: '可选，以空格分隔',
+    argsNote: '参数原样传给服务进程，按空格拆开。',
+    install: '安装',
+
+    /** 调用抽屉 */
+    callTitle: (name: string) => `调用 ${name}`,
+    callArgsLabel: '参数（JSON）',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: '参数不是合法的 JSON。',
+    callArgsNotObject: '参数要是一个 JSON 对象。',
+    /** 服务没有回文字时，抽屉里写什么 */
+    callNoResult: '（无输出）',
+    callNoResultBad: '调用失败，服务没有说明原因。',
+    run: '调用',
+
+    /** 密钥：只显示还缺哪几个，不回显已保存的值 */
+    secretNeeds: (name: string) => `需要密钥 ${name}`,
+    secretSave: '保存',
+
+    uninstallTitle: (name: string) => `卸载 ${name}？`,
+    uninstallBody: '服务目录会删除，它的工具随之从工具表里消失。',
+
+    /** 桌宠注册的工具还没进本轮的工具表 */
+    reloadPending: '有服务刚注册，工具还没进入本轮的工具表。',
   },
 
   /** 控制台的配置项(高级模式的 World 页与设置页) */
@@ -278,7 +338,7 @@ export default {
     bubbleSpeed: { title: '气泡速度', description: '桌宠的气泡逐字出现和自动停留的速度，1 为默认，越大越快。' },
     sayBubbleHoldSec: { title: '台词气泡停留时间', description: '每段台词出完字后停留的秒数；0 为自动，按字数和气泡速度计算。' },
     glow: { title: '外发光', description: '桌宠和身后的颜色相近时，身体周围出现的浅色外发光向外延伸多少像素；0 为关闭。' },
-    frameRate: { title: '帧率', description: '走动、被拎着、跳起时每秒画多少帧；0 跟随显示器刷新率。超过显示器刷新率时按显示器的。「习惯」页可选 60、120、144 和不限。' },
+    frameRate: { title: '帧率', description: '走动、被拎着、跳起时每秒画多少帧；0 跟随显示器刷新率。超过显示器刷新率时按显示器的。「习惯」页可选 30、60、120、144 和不限。' },
     lockFrameRate: { title: '帧率锁定', description: '静止时也按「帧率」画桌宠。关着时站着、坐着、睡着降到每秒 30 帧。' },
     motion: { title: "动态效果", description: "界面动画的多少，设置窗口和桌宠窗口一起改变：system 跟随系统的「减少动态效果」（要求减少时为 low，否则为 high），low 只保留颜色变化和加载指示，medium 去掉回弹和装饰性的动画，high 全部保留。Coo 的走动不受影响，见 roam。" },
     fade: { title: "透明度", description: "桌宠有多透明：0 为不透明，最高 95%，5% 一档。" },

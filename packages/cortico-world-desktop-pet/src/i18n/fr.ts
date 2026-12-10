@@ -229,6 +229,46 @@ const fr: Translation<PetText> = {
     unknownMethod: (name: string) => `Méthode inconnue ${name}`,
   },
 
+  mcpPanel: {
+    title: 'Outils MCP',
+    add: 'Ajouter',
+    more: 'Plus d’actions',
+    tools: 'Outils',
+    status: { ready: 'En marche', starting: 'Démarrage', error: 'Erreur', stopped: 'Arrêté' },
+    owner: { pet: 'Enregistré par le compagnon', user: 'Installé par moi' },
+    toolCount: (n: number) => `${n} outil${n > 1 ? 's' : ''}`,
+    empty: 'Aucun service MCP pour l’instant. Cliquez sur « Ajouter » pour en installer un.',
+    uninstall: 'Désinstaller',
+    enable: 'Activer',
+    disable: 'Désactiver',
+    cancel: 'Annuler',
+
+    addTitle: 'Ajouter un service MCP',
+    specLabel: 'Nom du paquet npm',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: 'Arguments de lancement',
+    argsPlaceholder: 'Facultatif, séparés par des espaces',
+    argsNote: 'Les arguments sont transmis tels quels au processus du service, séparés sur les espaces.',
+    install: 'Installer',
+
+    callTitle: (name: string) => `Appeler ${name}`,
+    callArgsLabel: 'Arguments (JSON)',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: 'Les arguments ne sont pas un JSON valide.',
+    callArgsNotObject: 'Les arguments doivent être un objet JSON.',
+    callNoResult: '(aucune sortie)',
+    callNoResultBad: 'L’appel a échoué et le service n’en donne pas la raison.',
+    run: 'Appeler',
+
+    secretNeeds: (name: string) => `Clé ${name} requise`,
+    secretSave: 'Enregistrer',
+
+    uninstallTitle: (name: string) => `Désinstaller ${name} ?`,
+    uninstallBody: 'Le dossier du service est supprimé, et ses outils disparaissent avec lui de la liste des outils.',
+
+    reloadPending: 'Un service vient de s’enregistrer ; ses outils ne sont pas encore dans la liste de ce tour.',
+  },
+
   config: {
     group: 'Compagnon de bureau',
     soundGroup: 'Sons',

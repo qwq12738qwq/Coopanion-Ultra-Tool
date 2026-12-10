@@ -229,6 +229,46 @@ const zhHant: Translation<PetText> = {
     unknownMethod: (name: string) => `未知的方法 ${name}`,
   },
 
+  mcpPanel: {
+    title: 'MCP 工具',
+    add: '新增',
+    more: '更多操作',
+    tools: '工具',
+    status: { ready: '執行中', starting: '啟動中', error: '發生錯誤', stopped: '已停止' },
+    owner: { pet: '桌寵註冊', user: '我安裝的' },
+    toolCount: (n: number) => `${n} 個工具`,
+    empty: '還沒有 MCP 服務。點「新增」安裝一個。',
+    uninstall: '解除安裝',
+    enable: '啟用',
+    disable: '停用',
+    cancel: '取消',
+
+    addTitle: '新增 MCP 服務',
+    specLabel: 'npm 套件名稱',
+    specPlaceholder: '@modelcontextprotocol/server-filesystem',
+    argsLabel: '啟動參數',
+    argsPlaceholder: '選填，以空格分隔',
+    argsNote: '參數原樣傳給服務程序，按空格拆開。',
+    install: '安裝',
+
+    callTitle: (name: string) => `呼叫 ${name}`,
+    callArgsLabel: '參數（JSON）',
+    callArgsPlaceholder: '{}',
+    callArgsBadJson: '參數不是合法的 JSON。',
+    callArgsNotObject: '參數要是一個 JSON 物件。',
+    callNoResult: '（無輸出）',
+    callNoResultBad: '呼叫失敗，服務沒有說明原因。',
+    run: '呼叫',
+
+    secretNeeds: (name: string) => `需要金鑰 ${name}`,
+    secretSave: '儲存',
+
+    uninstallTitle: (name: string) => `解除安裝 ${name}？`,
+    uninstallBody: '服務目錄會刪除，它的工具也隨之從工具表消失。',
+
+    reloadPending: '有服務剛註冊，工具還沒進入本輪的工具表。',
+  },
+
   config: {
     group: '桌寵',
     soundGroup: '音效',
