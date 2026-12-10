@@ -438,6 +438,8 @@ export async function main(): Promise<void> {
   /** Set once the deployment is loaded. */
   let telemetry: Telemetry | null = null;
   let config: CoreConfig | null = null;
+  /** The live deployment's Memory directory, set with the config; the bot's workspace, and where its MCP services live. */
+  let workspace = '';
   let notice: NoticeWorld | null = null;
   /** The introduction is running: the settings it makes are not told as changes. */
   let guiding = false;
@@ -452,6 +454,8 @@ export async function main(): Promise<void> {
   const DESKTOP_PET = desktopPetDefinition({
     // `displayName` of the live config: a rename reaches the menu header, the chat page and computer use's question without a restart
     botName: () => config?.displayName ?? DISPLAY_NAME,
+    // the workspace `paths.memory` names, resolved by loadDeployment; the MCP services live inside it, where Coo's file tools reach them
+    workspaceDir: () => workspace,
     packRoots: () => packRoots,
     describeTool: petToolDescriber(language),
     // the menu's header lends pause/resume, settings and quit; its dress tile opens the settings window's dress page, the 「我的 World」 hover button its World list, the typing bubble's expand button its chat page
@@ -571,6 +575,7 @@ export async function main(): Promise<void> {
 
   const loaded = loadDeployment(definition, deployDir, repoRoot(), join(repoRoot(), 'bots', 'cormini'), providersRoot());
   config = loaded.config;
+  workspace = loaded.memoryDir;
   watchAutoUpdate(loaded.config, (enabled) => process.send?.({ type: 'companion:auto-update', enabled }));
   Object.assign(settingsGroup, companionGroup(language()));
   watchLanguage(loaded.config, (next) => {

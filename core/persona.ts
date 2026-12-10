@@ -59,8 +59,11 @@ export const MEMORY_NOTE = [
 export const AUTHOR_COO: GitAuthor = { name: 'coo', email: 'coo@persona.local' };
 /** Commits the app makes on its own: the snapshot at start. */
 export const AUTHOR_APP: GitAuthor = { name: 'coopanion', email: 'app@persona.local' };
-/** What the workspace's `.gitignore` holds besides Cormini's own line: the binaries Coo saves stay out of the history. */
-const IGNORED = 'blobs/';
+/**
+ * What the workspace's `.gitignore` holds besides Cormini's own line: the binaries Coo saves stay out of the
+ * history, and so do the MCP services it writes, which are run from there rather than versioned.
+ */
+const IGNORED = ['blobs/', 'mcp/'];
 /** Tags made by `snapshot`: the workspace as each version of the app first found it. */
 export const SNAPSHOT_TAG = (version: string) => `start-${version}`;
 
@@ -203,14 +206,18 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       }
     }
 
-    /** `blobs/` ignored and untracked, then the start commit or tag; a Git failure is logged. */
+    /** `blobs/` and `mcp/` ignored and untracked, then the start commit or tag; a Git failure is logged. */
     private tagStart(version: string): void {
       const git = this.git;
       try {
         const ignore = join(this.memoryDir, '.gitignore');
         const lines = existsSync(ignore) ? readTextFile(ignore).split(/\r?\n/) : [];
-        if (!lines.includes(IGNORED)) appendFileSync(ignore, `${lines.length && lines.at(-1) !== '' ? '\n' : ''}${IGNORED}\n`, 'utf8');
-        untrack(this.memoryDir, IGNORED);
+        for (const path of IGNORED) {
+          if (lines.includes(path)) continue;
+          appendFileSync(ignore, `${lines.length && lines.at(-1) !== '' ? '\n' : ''}${path}\n`, 'utf8');
+          lines.push(path);
+        }
+        for (const path of IGNORED) untrack(this.memoryDir, path);
         const tag = SNAPSHOT_TAG(version);
         if (git.listTags().some((t) => t.name === tag)) git.commitAll('Changes from before this start', AUTHOR_APP);
         else git.tag(tag, `The workspace as version ${version} found it`, AUTHOR_APP);
@@ -293,6 +300,9 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         { prefix: 'handoffs/', line: (n) => `handoffs/ (${n} handoff notes; list_files with dir handoffs lists them all)` },
         { prefix: 'blobs/', line: (n) => `blobs/ (${n} binary files; list_files with dir blobs lists them all, read_file shows an image)` },
         { prefix: `${ARCHIVE_DIR}/`, line: (n) => `${ARCHIVE_DIR}/ (${n} archived files; list_files with dir ${ARCHIVE_DIR} lists them all)` },
+        // a service installed from npm brings a node_modules; the services' own files stay in the listing, since those
+        // are what Coo reads and changes with its file tools
+        { prefix: 'mcp/node_modules/', line: (n) => `mcp/node_modules/ (${n} package files; list_files with dir mcp/node_modules lists them all)` },
       ];
     }
   };

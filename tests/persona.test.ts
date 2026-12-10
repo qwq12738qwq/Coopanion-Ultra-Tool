@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ToolDef } from 'cortico/core/types.ts';
 import { CORMINI_CONTEXT_DEFAULTS, Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import { gitInstalled } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
@@ -65,6 +65,22 @@ describe.skipIf(!gitInstalled())('Coo’s workspace history', () => {
     expect(git(dir, 'tag', '--list').split('\n').filter((t) => t === SNAPSHOT_TAG('1.0.1'))).toHaveLength(1);
     expect(git(dir, 'status', '--porcelain')).toBe('');
   });
+
+  it('keeps the MCP services out of the repository, also one committed before', async () => {
+    const { dir, p } = persona();
+    p.snapshot('1.0.0');
+    const service = join(dir, 'mcp', 'weather', 'index.mjs');
+    mkdirSync(dirname(service), { recursive: true });
+    writeFileSync(service, 'export const a = 1;\n');
+    expect(git(dir, 'status', '--porcelain', '--', 'mcp')).toBe('');
+    // a workspace that had one in the repository before the directory was ignored
+    git(dir, 'add', '-f', 'mcp/weather/index.mjs');
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'service');
+    p.snapshot('1.0.1');
+    expect(git(dir, 'ls-files')).not.toContain('mcp/weather/index.mjs');
+    expect(existsSync(service)).toBe(true);
+    expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('mcp/');
+  });
 });
 
 describe('PARTNER.md', () => {
@@ -95,6 +111,24 @@ describe('archive/', () => {
     const prefix = (await p.systemSegments({ now: new Date(), timezone: 'UTC', worlds: [] })).map((s) => s.text).join('\n');
     expect(prefix).toContain(`- ${ARCHIVE_DIR}/ (12 archived files;`);
     expect(prefix).not.toContain(`${ARCHIVE_DIR}/log/2025-01.md`);
+  });
+});
+
+describe('mcp/', () => {
+  it('lists the services it holds, and folds an installed package away', async () => {
+    const { dir, p } = persona();
+    mkdirSync(join(dir, 'mcp', 'weather'), { recursive: true });
+    writeFileSync(join(dir, 'mcp', 'weather', 'index.mjs'), 'export const a = 1;\n');
+    writeFileSync(join(dir, 'mcp', 'weather', 'manifest.json'), '{}\n');
+    mkdirSync(join(dir, 'mcp', 'node_modules', 'pkg'), { recursive: true });
+    writeFileSync(join(dir, 'mcp', 'node_modules', 'pkg', 'a.js'), 'x');
+    writeFileSync(join(dir, 'mcp', 'node_modules', 'pkg', 'b.js'), 'x');
+    const prefix = (await p.systemSegments({ now: new Date(), timezone: 'UTC', worlds: [] })).map((s) => s.text).join('\n');
+    // the service's own files are in the prefix: they are what Coo reads and changes with its file tools
+    expect(prefix).toContain('- mcp/weather/index.mjs');
+    expect(prefix).toContain('- mcp/weather/manifest.json');
+    expect(prefix).toContain('- mcp/node_modules/ (2 package files;');
+    expect(prefix).not.toContain('node_modules/pkg/a.js');
   });
 });
 
