@@ -305,11 +305,6 @@ export interface DesktopPetWorldOptions {
   mcpPreviousDir?: string;
   /** The MCP directory (`<workspaceDir>/mcp`); without it the World has no MCP services and no MCP tools. */
   mcpDir?: string;
-  /**
-   * Where MCP services run: their code stays in `mcpDir`, their runtime state (browser profiles, locks,
-   * logs) lands here, one directory per service. Without it a service runs from its own code directory.
-   */
-  mcpRuntimeDir?: string;
   /** A service's key, by the name `mcp.<id>.<NAME>`; absent, services get none. */
   mcpSecret?: (name: string) => string;
   /** Writes one, from the MCP panel; absent, the panel offers no key box. */
@@ -570,8 +565,6 @@ export class DesktopPetWorld implements World {
   private mcp: McpRegistry | null = null;
   /** The MCP directory the registry reads and writes; null when the app named none. */
   private readonly mcpDir: string | null;
-  /** Where MCP services run, out of the workspace; null when the app named none. */
-  private readonly mcpRuntimeDir: string | null;
   /** Key values for services, read through the deployment's secret store at each use. */
   private readonly mcpSecret: (name: string) => string;
   private phase: RunPhase | null = null;
@@ -590,7 +583,6 @@ export class DesktopPetWorld implements World {
   constructor(private readonly opts: DesktopPetWorldOptions) {
     this.cfg = opts.cfg;
     this.mcpDir = opts.mcpDir ?? null;
-    this.mcpRuntimeDir = opts.mcpRuntimeDir ?? null;
     this.mcpSecret = (name) => {
       try {
         return opts.mcpSecret?.(name) ?? '';
@@ -2464,7 +2456,6 @@ export class DesktopPetWorld implements World {
     try {
       this.mcp = new McpRegistry({
         dir: this.mcpDir,
-        ...(this.mcpRuntimeDir ? { runtimeDir: this.mcpRuntimeDir } : {}),
         log: host.log.child('mcp'),
         // the World's own names: a service tool may not shadow a pet or computer-use tool
         toolNameTaken: (name) => this.toolNameTaken(name),
@@ -2594,19 +2585,19 @@ export class DesktopPetWorld implements World {
 
   /**
    * `transport` of `mcp_register`, or the stdio one implied by `files`: `node index.mjs` with the cwd in the
-   * service's runtime directory. `process.execPath` is the Core's own executable, which runs as Node under
+   * service's own directory. `process.execPath` is the Core's own executable, which runs as Node under
    * Electron (`ELECTRON_RUN_AS_NODE`), and the child inherits that variable.
    */
   private mcpTransport(raw: unknown, id: string): { ok: true; transport: McpServiceRecord['transport'] } | { ok: false; reason: string } {
     if (raw === undefined) {
-      return { ok: true, transport: { kind: 'stdio', command: process.execPath, args: ['index.mjs'], cwd: this.mcp?.runtimeDirOf(id) } };
+      return { ok: true, transport: { kind: 'stdio', command: process.execPath, args: ['index.mjs'], cwd: this.mcp?.dirOf(id) } };
     }
     const value = raw as { kind?: unknown; command?: unknown; args?: unknown; url?: unknown };
     if (value.kind === 'stdio') {
       const command = typeof value.command === 'string' ? value.command.trim() : '';
       if (!command) return { ok: false, reason: 'transport.command is empty.' };
       const list = Array.isArray(value.args) ? value.args.filter((a): a is string => typeof a === 'string') : [];
-      return { ok: true, transport: { kind: 'stdio', command, args: list, cwd: this.mcp?.runtimeDirOf(id) } };
+      return { ok: true, transport: { kind: 'stdio', command, args: list, cwd: this.mcp?.dirOf(id) } };
     }
     if (value.kind === 'http') {
       const url = typeof value.url === 'string' ? value.url.trim() : '';

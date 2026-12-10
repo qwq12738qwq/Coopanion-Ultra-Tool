@@ -5,7 +5,7 @@
  * `plugins.json` 原子写：先写同目录的临时文件再 rename，半截文件不会出现在原位。`id` 在任何拼路径
  * 之前校验，不合规的记录整条丢弃，读盘不抛。密钥的值不经过这里，只有名字。
  */
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { McpOwner, McpServiceRecord } from './types.ts';
 
@@ -20,12 +20,6 @@ export const MANIFEST_FILE = 'manifest.json';
 /** 旧布局的目录与清单名，只有重排迁移读它们。 */
 const LEGACY_DIR = 'pet';
 const LEGACY_MANIFEST_FILE = 'plugin.json';
-
-/**
- * 服务目录里算运行态的名字：chrome 的 profile，以及它在 profile 根上留的单例文件与端口文件。
- * 只认这些，是因为其余文件都可能是服务自己的源码、清单、文档或数据；白名单宁可漏搬，也不搬错。
- */
-export const RUNTIME_ENTRIES = ['chrome-profile', 'SingletonLock', 'SingletonSocket', 'SingletonCookie', 'DevToolsActivePort'] as const;
 
 export const isServiceId = (id: unknown): id is string => typeof id === 'string' && ID_PATTERN.test(id);
 
@@ -130,16 +124,10 @@ export function serviceDir(dir: string, id: string): string {
   return join(dir, id);
 }
 
-/** A service's runtime directory under `root`; throws for an id that may not be turned into a path. */
-export function serviceRuntimeDir(root: string, id: string): string {
-  if (!isServiceId(id)) throw new Error(`Invalid service id: ${id}`);
-  return join(root, id);
-}
-
 /**
- * Resolves the args that name a file inside `dir` to absolute paths. A service runs with its cwd in the
- * runtime directory, so `index.mjs` would no longer be found from there; flags, their values and
- * anything that is not an existing file of `dir` stay as written.
+ * Resolves the args that name a file inside `dir` to absolute paths, so a relative entry file is
+ * found whatever cwd the spawn uses; flags, their values and anything that is not an existing
+ * file of `dir` stay as written.
  */
 export function absolutizeArgs(dir: string, args: readonly string[]): string[] {
   const root = resolve(dir);
@@ -249,43 +237,6 @@ export function moveMcpDir(previous: string, dir: string): { moved: boolean; err
     for (const name of readdirSync(previous)) {
       if (!isServiceId(name)) continue;
       if (moveEntry(previous, dir, name)) moved = true;
-    }
-  } catch (err) {
-    return { moved, error: err instanceof Error ? err.message : String(err) };
-  }
-  return { moved, error: null };
-}
-
-/** Whether anything is at `path`, an empty directory or a dangling symlink included. */
-function present(path: string): boolean {
-  return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
-}
-
-/**
- * Moves every service's runtime state from `<mcpDir>/<id>/` into `<runtimeDir>/<id>/`: the browser
- * profile and the lock files next to it keep the signed-in state, so they are moved rather than
- * deleted. Only the names in `RUNTIME_ENTRIES` move, and only where the target is free; source
- * files, manifests and documents stay. A second call moves nothing. A failure comes back as its
- * message rather than thrown.
- */
-export function moveMcpRuntime(mcpDir: string, runtimeDir: string): { moved: boolean; error: string | null } {
-  if (resolve(mcpDir) === resolve(runtimeDir)) return { moved: false, error: null };
-  let moved = false;
-  try {
-    if (!exists(mcpDir)) return { moved: false, error: null };
-    for (const name of readdirSync(mcpDir)) {
-      const service = join(mcpDir, name);
-      if (!isServiceId(name) || !isDirectory(service)) continue;
-      for (const entry of RUNTIME_ENTRIES) {
-        const from = join(service, entry);
-        if (!present(from)) continue;
-        const to = join(runtimeDir, name, entry);
-        // 目标已有内容时不覆盖、也不删来源：两边都可能是还在用的登录状态
-        if (present(to)) continue;
-        mkdirSync(join(runtimeDir, name), { recursive: true });
-        moveTree(from, to);
-        moved = true;
-      }
     }
   } catch (err) {
     return { moved, error: err instanceof Error ? err.message : String(err) };

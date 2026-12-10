@@ -6,8 +6,8 @@
  * line-delimited JSON-RPC 2.0 (`protocol.ts`), started and supervised by `McpService`
  * (`client.ts`), recorded under `<mcpDir>` (`store.ts`) and listed by `McpRegistry`
  * (`registry.ts`), which is per World instance: the tool table of a World that was rebuilt
- * never outlives it. The code stays in `<mcpDir>/<id>/`; the process runs from `<runtimeDir>/<id>/`,
- * so what it writes while running stays out of the workspace. `adapter.ts` owns the names, tags
+ * never outlives it. A service's code and what it writes while running share `<mcpDir>/<id>/`.
+ * `adapter.ts` owns the names, tags
  * and result shapes the model sees.
  *
  * Nothing here throws into `tools()`: a service that fails to start, crashes or lists a name

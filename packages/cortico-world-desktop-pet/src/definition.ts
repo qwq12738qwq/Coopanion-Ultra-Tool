@@ -145,8 +145,6 @@ export function desktopPetDefinition(assembly: DesktopPetAssembly = {}): WorldDe
         packRoots: () => [join(ctx.dataDir, 'figures'), ...assembly.packRoots?.() ?? []],
         packDir: () => join(ctx.dataDir, 'figures'),
         mcpDir,
-        // service code stays in the workspace and is readable there; what it writes while running stays here
-        mcpRuntimeDir: join(ctx.dataDir, 'mcp-runtime'),
         // the app that named a workspace kept its services beside the deployment's data until they moved
         mcpPreviousDir: workspace && !assembly.mcpDir ? join(ctx.dataDir, 'mcp') : undefined,
         // a service's key is the deployment's; records hold the name `mcp.<id>.<NAME>`, the `.env` the spelling

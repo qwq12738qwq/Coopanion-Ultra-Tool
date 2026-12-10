@@ -56,7 +56,7 @@ function makeWorld(extra: Partial<DesktopPetWorldOptions> = {}): DesktopPetWorld
 
 const toolNames = (world: DesktopPetWorld) => world.tools().map((t) => t.name);
 
-/** A registry stand-in: the World reads only `toolDefs`, `services`, `dirOf` and `runtimeDirOf` from it. */
+/** A registry stand-in: the World reads only `toolDefs`, `services` and `dirOf` from it. */
 function fakeRegistry(patch: { tools?: ToolDef[]; services?: unknown[]; throws?: boolean } = {}): McpRegistry {
   const tools = patch.tools ?? [mcpTool('mcp_fixture_echo')];
   return {
@@ -66,7 +66,6 @@ function fakeRegistry(patch: { tools?: ToolDef[]; services?: unknown[]; throws?:
     },
     services: () => patch.services ?? [serviceState()],
     dirOf: (id: string) => `/tmp/mcp/${id}`,
-    runtimeDirOf: (id: string) => `/tmp/mcp-runtime/${id}`,
     // the World stops it on the way out; the stand-in has nothing to close
     stop: async () => {},
     start: async () => {},

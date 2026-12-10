@@ -5,15 +5,14 @@
  * CUA 重名的 MCP 工具在重建时丢弃并记一条 warn，不抛错：`tools()` 抛错会让整个 World 被卸下。
  *
  * `start()` 从不抛：一个服务起不来只让它自己进 error，其余照常。桌宠注册的服务写在 `<id>/`，
- * 使用者安装的记录写在 `plugins.json`。服务的代码留在 `<dir>/<id>/`，运行态落在
- * `runtimeDir/<id>/`：启动前建好，旧版本留在代码目录里的运行态也搬到那里。
+ * 使用者安装的记录写在 `plugins.json`。服务从自己的目录 `<dir>/<id>/` 运行，代码与运行态同处一目录。
  */
 import { mkdirSync, readdirSync } from 'node:fs';
 import type { Logger, ToolCallContext, ToolDef, ToolOutcome } from 'cortico/core/types.ts';
 import { toToolDef, worldToolName, tagsOf } from './adapter.ts';
 import { McpService, describeFailure } from './client.ts';
 import {
-  absolutizeArgs, isServiceId, moveMcpRuntime, readPetRecord, readRecords, removePetDir, secretKey as secretName, serviceDir, serviceRuntimeDir, writePetFile,
+  absolutizeArgs, isServiceId, readPetRecord, readRecords, removePetDir, secretKey as secretName, serviceDir, writePetFile,
   writePetRecord, writeRecords,
 } from './store.ts';
 import type { McpResult, McpServiceRecord, McpServiceState, McpToolInfo, McpToolView, PluginState } from './types.ts';
@@ -21,11 +20,6 @@ import type { McpResult, McpServiceRecord, McpServiceState, McpToolInfo, McpTool
 export interface McpRegistryOptions {
   /** The MCP directory, already resolved by the embedding app. */
   dir: string;
-  /**
-   * Where services run: `<runtimeDir>/<id>` is each one's cwd, with its code left in `dir`.
-   * Absent, each service runs from its own directory.
-   */
-  runtimeDir?: string;
   log: Logger;
   /** Whether a World or CUA tool already has this name; such an MCP tool is dropped. */
   toolNameTaken: (name: string) => boolean;
@@ -67,7 +61,6 @@ export class McpRegistry {
     this.stopping = false;
     try {
       mkdirSync(this.opts.dir, { recursive: true });
-      this.moveRuntime();
       for (const record of this.loadRecords()) {
         this.records.set(record.id, record);
         this.entries.set(record.id, { service: this.newService(record), tools: [] });
@@ -140,8 +133,8 @@ export class McpRegistry {
   }
 
   /**
-   * Stops a pet service and deletes its code directory; its runtime directory stays, so a service
-   * registered again keeps its browser login. A user-installed one is refused.
+   * Stops a pet service and deletes its directory — code and whatever it wrote while running.
+   * A user-installed one is refused.
    */
   async unregister(id: string): Promise<McpResult> {
     const record = this.records.get(id);
@@ -240,14 +233,6 @@ export class McpRegistry {
     return serviceDir(this.opts.dir, id);
   }
 
-  /**
-   * Where a service runs: its runtime directory, made now if it is missing, or its own directory
-   * when the app named no runtime root. Throws for an id that may not be turned into a path.
-   */
-  runtimeDirOf(id: string): string {
-    return this.runtimeOf(id) ?? this.dirOf(id);
-  }
-
   /** Stops every service; the records stay, so a panel still shows what is installed. */
   async stop(): Promise<void> {
     // the table going away is the World's own removal, which the owner hears of by other means
@@ -271,46 +256,16 @@ export class McpRegistry {
     return out;
   }
 
-  /** Moves runtime state an older app left in the service directories into the runtime root. */
-  private moveRuntime(): void {
-    const root = this.opts.runtimeDir;
-    if (!root) return;
-    const { moved, error } = moveMcpRuntime(this.opts.dir, root);
-    if (error) this.opts.log.warn(`MCP 运行态没有全部搬进运行目录,这次从原处继续:${root}`, error);
-    else if (moved) this.opts.log.info(`MCP 运行态已搬进运行目录:${root}`);
-  }
-
   /**
-   * The runtime directory of a service, created on first use; null when the app named no root or it
-   * cannot be made, in which case the service keeps running from its own directory.
-   */
-  private runtimeOf(id: string): string | null {
-    const root = this.opts.runtimeDir;
-    if (!root) return null;
-    const dir = serviceRuntimeDir(root, id);
-    try {
-      mkdirSync(dir, { recursive: true });
-      return dir;
-    } catch (err) {
-      this.opts.log.warn(`MCP 运行目录 ${dir} 建不出来,服务 ${id} 从自己的目录运行`, err);
-      return null;
-    }
-  }
-
-  /**
-   * A record as its service starts: a stdio service runs from its runtime directory, so `cwd` is
-   * read from where that directory is now rather than from the record, which keeps the path of the
-   * moment it was written. Without a runtime root a pet service still runs from its own directory,
-   * and its relative args are made absolute against that directory either way.
+   * A record as its service starts: a pet service runs from its own directory, so `cwd` is read from
+   * where that directory is now rather than from the record, which keeps the path of the moment it
+   * was written, and its relative args are made absolute against that directory. A user service
+   * keeps the transport as recorded.
    */
   private prepared(record: McpServiceRecord): McpServiceRecord {
-    if (record.transport.kind !== 'stdio') return record;
-    const runtime = this.runtimeOf(record.id);
-    if (record.owner !== 'pet') {
-      return runtime ? { ...record, transport: { ...record.transport, cwd: runtime } } : record;
-    }
+    if (record.transport.kind !== 'stdio' || record.owner !== 'pet') return record;
     const dir = serviceDir(this.opts.dir, record.id);
-    return { ...record, transport: { ...record.transport, cwd: runtime ?? dir, args: absolutizeArgs(dir, record.transport.args) } };
+    return { ...record, transport: { ...record.transport, cwd: dir, args: absolutizeArgs(dir, record.transport.args) } };
   }
 
   private userRecords(): McpServiceRecord[] {
