@@ -55,6 +55,15 @@ cpSync(VENDOR, OUT, {
 writeFileSync(join(OUT, 'package.json'), JSON.stringify({ name: 'cortico', private: true, type: 'module' }, null, 2));
 console.log(`staged Cortico ${Date.now() - t0} ms`);
 
+// patches/ applies here and nowhere else: vendor/cortico stays a clean submodule.
+const { applyCorticoPatches } = await import('./patch-cortico.ts');
+try {
+  for (const name of applyCorticoPatches({ target: OUT }).applied) console.log(`已打补丁: ${name}`);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
+
 const { buildWeb } = await import(pathToFileURL(join(VENDOR, 'scripts', 'build-web.ts')).href) as { buildWeb(root: string): Promise<unknown> };
 await buildWeb(OUT);
 

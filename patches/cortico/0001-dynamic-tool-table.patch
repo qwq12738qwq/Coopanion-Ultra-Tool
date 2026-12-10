@@ -1,0 +1,84 @@
+diff --git a/src/core/core.ts b/src/core/core.ts
+index ea234cee..5e38a1f7 100644
+--- a/src/core/core.ts
++++ b/src/core/core.ts
+@@ -609,6 +609,7 @@ export class Core<C extends CoreConfig = CoreConfig> {
+         if (lease.active) this.reportWorldUsage(mod.id, usage, opts);
+       },
+       llmStalls: async (withinMs) => this.loop.llmStalls(withinMs),
++      reloadTools: () => this.loop.reloadTools(),
+       // 每次访问重新检查 Persona 开关，关闭后 getter 立即返回 undefined。
+       get cognition(): CognitionHost | undefined {
+         return lease.active ? self.makeCognition(mod, () => lease.active) : undefined;
+diff --git a/src/core/loop.ts b/src/core/loop.ts
+index 3f93aab0..fa2b3c7d 100644
+--- a/src/core/loop.ts
++++ b/src/core/loop.ts
+@@ -352,6 +352,8 @@ export class MainLoop {
+   private appliedWorldTools = new Map<string, string>();
+   /** 当前工具表里 World 工具的归属(工具流水的 mod 列);不在表里的是 Persona 自己的工具。 */
+   private worldToolOwners = new Map<string, string>();
++  /** 工具表已变，下一轮模型调用前重读；批次进行中的 `reloadTools` 置位。 */
++  private toolsDirty = false;
+   /**
+    * 当前轮，从模型请求到工具全部返回。model 阶段可被 preempt 取消(尚未外化时)或被 interrupt
+    * 取消；tools 阶段只有 interrupt 生效，停止 interruptible 工具并跳过尚未开始的调用。
+@@ -1159,7 +1161,7 @@ export class MainLoop {
+ 
+   private async roundsInScope(generation: number): Promise<void> {
+     const { llm, session, log, bus, decl } = this.d;
+-    const schemas = this.getToolSchemas();
++    let schemas = this.getToolSchemas();
+     const caps = decl.rounds();
+     this.roundsLastBatch = 0;
+     // tap 接收流式增量；其异常只记日志，不中断模型调用。
+@@ -1170,6 +1172,12 @@ export class MainLoop {
+ 
+     for (let round = 1; ; round++) {
+       if (!this.active(generation)) return;
++      // 上一轮里有 World 换了工具表：重读，本轮请求就用新的。前缀不动,只是工具清单变化。
++      if (this.toolsDirty) {
++        this.toolsDirty = false;
++        this.bindWorlds();
++        schemas = this.getToolSchemas();
++      }
+       this.roundsLastBatch = round;
+       let spec: ModelSpec;
+       try { spec = this.d.spec(); } catch (error) {
+@@ -2167,6 +2175,20 @@ export class MainLoop {
+     return { event };
+   }
+ 
++  /**
++   * World 换了工具表(见 WorldHost.reloadTools):空闲时立即重建,批次进行中置脏、在本轮下一轮请求前重建,
++   * 进行中的请求与工具派发不受影响。循环未运行时不必通知,启动流程建表时本来就读一遍。
++   */
++  reloadTools(): void {
++    if (!this.running) return;
++    if (this.processingBatch) {
++      this.toolsDirty = true;
++      return;
++    }
++    this.toolsDirty = false;
++    this.bindWorlds();
++  }
++
+   /** 当前工具 schema，供模型与 WebUI 使用；run() 前为空。tags 保留声明方的分类。 */
+   getToolSchemas(): Array<ToolSchema & { tags: readonly ToolTag[] }> {
+     return this.toolDefs.map(({ name, description, parameters, tags }) => ({
+diff --git a/src/core/types.ts b/src/core/types.ts
+index dfbe8133..6e2228ed 100644
+--- a/src/core/types.ts
++++ b/src/core/types.ts
+@@ -769,6 +769,11 @@ export interface WorldHost {
+    * 未接入此查询的宿主可省略。
+    */
+   llmStalls?(withinMs: number): Promise<number>;
++  /**
++   * 让主循环重新读取工具表。World 动态增删工具（如注册一个 MCP 服务）后调用。
++   * 空闲时立即重建;批次进行中在本轮下一轮请求前重建,进行中的请求与工具派发不受影响。
++   */
++  reloadTools?(): void;
+   /** Persona 未实现、全局关闭或宿主未接入时为 undefined。 */
+   cognition?: CognitionHost;
+   log: Logger;
