@@ -79,4 +79,34 @@ describe('工作区遍历补丁 0002', () => {
     const mem = await memoryOf(VENDORED, fixture(true));
     expect(() => mem.walkFiles()).toThrow();
   });
+
+  /** list_files 工具本体:只差读哪份源码的 workspaceTools,handler 只认 host.memory。 */
+  async function listFilesOf(source: string, mem: GitWorkspaceMemory): Promise<(args: Record<string, unknown>) => Promise<string>> {
+    const { workspaceTools } = await import(pathToFileURL(join(source, 'bots', 'cormini', 'persona', 'workspaceTools.ts')).href) as typeof import('../vendor/cortico/bots/cormini/persona/workspaceTools.ts');
+    const host = { memory: mem } as unknown as Parameters<typeof workspaceTools>[0];
+    const tool = workspaceTools(host).find((t) => t.name === 'list_files');
+    return tool!.handler! as (args: Record<string, unknown>) => Promise<string>;
+  }
+
+  it('build/cortico:list_files 一层列条目,文件夹带尾 /,点目录可见', async () => {
+    const list = await listFilesOf(STAGED, await memoryOf(STAGED, fixture(false)));
+    const root = await list({});
+    expect(root.split('\n')).toContain('.mcp/');
+    expect(root.split('\n')).toContain('plain.txt');
+    expect(root).not.toContain('.git');
+  });
+
+  it('build/cortico:list_files 指定 dir 只列该层', async () => {
+    const list = await listFilesOf(STAGED, await memoryOf(STAGED, fixture(false)));
+    const inside = await list({ dir: '.mcp' });
+    expect(inside.split('\n')).toContain('site/');
+    expect(inside).not.toContain('plain.txt');
+  });
+
+  it('vendor/cortico:list_files 递归展开且点目录看不见', async () => {
+    const list = await listFilesOf(VENDORED, await memoryOf(VENDORED, fixture(false)));
+    const root = await list({});
+    expect(root).toContain('plain.txt');
+    expect(root).not.toContain('.mcp');
+  });
 });
