@@ -33,7 +33,7 @@ import { fetchLooks, lookAvailable, lookPicture, sameLook, writeLooks } from './
 import { dragRow } from './drag-row.js';
 import { SIZE, scaleSlider, sizeEcho } from './scale-slider.js';
 import { RESTYLE_MS, SWAP_MS, restyle, swapIn, swapOut } from './swap-motion.js';
-import { RESTING_FPS, runFrames } from './frame-loop.js';
+import { RESTING_FPS, runFrames, stepsFor } from './frame-loop.js';
 import { announcePainted, dressFloor, glowColor, lightWall, modeButton, setGlow } from './stage.js';
 
 import { bindAppearance, hostDressDialogs } from './appearance.js';
@@ -792,13 +792,24 @@ void ready.then(() => { connect(); apply(skin, false); });
 /* ---------- frames ---------- */
 /** The last error the frame loop logged, so one that keeps recurring is reported once, not per frame. */
 let frameErr = null;
+/** When the last frame was drawn (ms), for the time the body is advanced over. */
+let drawnAt = null;
 /**
- * The preview's frames come as the pet window's do (pet-app.js `frame`): `frameRate` a second while the body moves (its
- * layout's `moving`) or changes figure or look, and always while `lockFrameRate` is on, RESTING_FPS otherwise.
+ * Frames a second to draw at: `rates.frameRate` while the body moves (its layout's `moving`) or changes figure or
+ * look, and always while `rates.lockFrameRate` is on, RESTING_FPS otherwise. The preview has no clock of its own
+ * to advance, so it takes the pace of a rate below the display's out of its own draws.
  */
-function frame(steps) {
+function pace() {
+  const full = rates.lockFrameRate || !!body?.layout?.moving || performance.now() < smoothUntil;
+  return { draw: full ? rates.frameRate : RESTING_FPS };
+}
+/** Advances the body by the time since the draw before, in steps, and draws it: the preview has no simulation. */
+function draw(now) {
+  const dt = drawnAt === null ? 0 : Math.max(0, (now - drawnAt) / 1000);
+  drawnAt = now;
   try {
-    steps.forEach((dt, i) => body?.tick(dt, i === steps.length - 1));
+    const steps = stepsFor(dt);
+    steps.forEach((step, i) => body?.tick(step, i === steps.length - 1));
     const l = body?.layout;
     preview.style.cursor = l?.cursor ?? '';
     if (l && !l.moving && !l.pressing) {
@@ -806,12 +817,9 @@ function frame(steps) {
       if (S !== fitS) { fitS = S; body.set({ bounds: bounds() }); }
     }
   } catch (err) {
-    // a throwing step must not take the loop with it: the next frame is only asked for after this returns, and
-    // without it the preview freezes for good (a broken figure throws again on every frame it draws)
+    // a throwing draw must not take the loop with it: a broken figure throws again on every frame it draws
     const msg = err?.message ?? String(err);
     if (msg !== frameErr) { frameErr = msg; console.error(err); }
   }
-  const full = rates.lockFrameRate || !!body?.layout?.moving || performance.now() < smoothUntil;
-  return { fps: full ? rates.frameRate : RESTING_FPS, refresh: full };
 }
-runFrames(frame);
+runFrames({ draw, pace });

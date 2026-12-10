@@ -22,7 +22,7 @@ import { RESTYLE_MS, SWAP_MS, restyle, springSize, swapIn, swapOut } from './swa
 import { accentColors, announcePainted, bubbleCss, dressFloor, glowColor, lightWall, modeButton, setGlow } from './stage.js';
 import { bindAppearance } from './appearance.js';
 import { createMic } from './mic.js';
-import { RESTING_FPS, runFrames } from './frame-loop.js';
+import { MAX_GAP, RESTING_FPS, runFrames } from './frame-loop.js';
 import { cssMs, growFrom } from './motion-frames.js';
 import { showHide } from './show-hide.js';
 import { motionLevel, setMotionChoice, watchMotion } from './motion-level.js';
@@ -225,14 +225,26 @@ host?.onOverlay?.((on) => { overlayOn = on; });
 /** What the page draws over the stage: the bubbles, the menu's two sides, the hover buttons, the look wheel, the slider over the head and the hover hint. */
 const OVER_STAGE = '.bubble, .menu > *, .tools, .wheel, .head-slider, .hint';
 /**
- * The longest the picture waits for the page's next frame, and then for the display, in milliseconds each: a dozen
- * display refreshes at 60 a second. A page that gets no refresh (its window wholly covered) goes on after it.
+ * The longest a wait for the page's next frame, and then for the display, lasts, in milliseconds: a dozen display
+ * refreshes at 60 a second. A page that gets no refresh (its window wholly covered) goes on after it.
  */
-const PORTRAIT_FRAME_MS = 200;
+const FRAME_WAIT_MS = 200;
 /** Waiting for the page's next frame (the frame loop calls them once it has stepped the orders and the body). */
 const afterFrame = [];
-/** Resolves when `wait` calls back, after PORTRAIT_FRAME_MS at the latest. */
-const soon = (wait) => new Promise((done) => { const timer = setTimeout(done, PORTRAIT_FRAME_MS); wait(() => { clearTimeout(timer); done(); }); });
+/** Resolves when `wait` calls back, after FRAME_WAIT_MS at the latest. */
+const soon = (wait) => new Promise((done) => { const timer = setTimeout(done, FRAME_WAIT_MS); wait(() => { clearTimeout(timer); done(); }); });
+/**
+ * Resolves at the page's next `frames` display refreshes, or after `ms` when they do not come: a window wholly covered
+ * gets no refresh, and a wait on one that never comes holds its caller for good. Whichever comes first clears the
+ * timer, so no wait outlives itself.
+ */
+const nextFrame = (ms, frames = 1) => new Promise((done) => {
+  let settled = false, timer = 0, left = frames;
+  const finish = () => { if (settled) return; settled = true; clearTimeout(timer); done(); };
+  const one = () => { if (settled) return; if (--left > 0) requestAnimationFrame(one); else finish(); };
+  timer = setTimeout(finish, ms);
+  requestAnimationFrame(one);
+});
 const overlaps = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 /**
  * Answers the World's `portrait` order with the body's room as the window draws it, `{ png, width, height }`,
@@ -247,17 +259,19 @@ async function takePortrait(id) {
   const fail = (failed) => send({ t: 'portrait', id, failed });
   if (!host?.portrait) return fail('tab');
   if (!windowShown) return fail('hidden');
-  await soon((done) => afterFrame.push(done));
-  const room = bodyRoom(), rect = room && onPage([room]);
-  if (!rect) return fail('no-body');
-  const over = [...document.querySelectorAll(OVER_STAGE)].filter((el) => !el.closest('[hidden]') && overlaps(shadowed(partRect(el)), rect));
-  for (const el of over) el.style.visibility = 'hidden';
-  // the picture is of the body as it is drawn, whatever its transparency on screen
-  stage.style.transition = 'none';
-  stage.style.opacity = '1';
+  // everything the picture takes off the page is put back here, whatever the wait or the capture does
+  let over = [];
   try {
+    await soon((done) => afterFrame.push(done));
+    const room = bodyRoom(), rect = room && onPage([room]);
+    if (!rect) { fail('no-body'); return; }
+    over = [...document.querySelectorAll(OVER_STAGE)].filter((el) => !el.closest('[hidden]') && overlaps(shadowed(partRect(el)), rect));
+    for (const el of over) el.style.visibility = 'hidden';
+    // the picture is of the body as it is drawn, whatever its transparency on screen
+    stage.style.transition = 'none';
+    stage.style.opacity = '1';
     // by the second refresh the display has what the body drew for that frame, without what was over it
-    await soon((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await nextFrame(FRAME_WAIT_MS, 2);
     const shot = await host.portrait(rect);
     if (shot) send({ t: 'portrait', id, ...shot }); else fail('capture');
   } catch {
@@ -502,7 +516,8 @@ function onOrder(m) {
     case 'walk-stop': body?.stopWalk(m.id); break;
     case 'ask-close': closeAsk(m.id); break;
     case 'act': acts.push(...m.actions); holdRoam(20); break;
-    case 'portrait': portraits = portraits.then(() => takePortrait(m.id)); break;
+    // a picture that fails answers `capture` and leaves the chain able to take the next order
+    case 'portrait': portraits = portraits.then(() => takePortrait(m.id)).catch((err) => { console.error(err); }); break;
     case 'listen': onListen(m); break;
     case 'talk-key': hushForTalkKey(m.down === true); break;
     // a message sent from the chat page, once the bot has it, and one taken back before delivery
@@ -2739,7 +2754,8 @@ const RESIZE_WAIT_MS = 1000;
 async function settleSize(to) {
   const t0 = performance.now();
   while ((Math.abs(innerWidth - to.w) > 1 || Math.abs(innerHeight - to.h) > 1) && performance.now() - t0 < RESIZE_WAIT_MS) {
-    await new Promise((r) => requestAnimationFrame(r));
+    // a window wholly covered gets no refresh: the timer ends the wait, and the page keeps the size it has
+    await nextFrame(Math.max(0, RESIZE_WAIT_MS - (performance.now() - t0)));
   }
   body?.set({ bounds: bounds() });
 }
@@ -2755,8 +2771,8 @@ async function moveToCursorDisplay(moved, settled) {
   // opacity keeps the held stage under the pointer: with visibility hidden it misses the moves and the release
   document.body.style.opacity = '0';
   try {
-    // the blank frame is on screen before the window moves
-    for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+    // the blank frame is on screen before the window moves; a covered window draws none, so the timer ends the wait
+    await nextFrame(FRAME_WAIT_MS, 2);
     const to = await host.followCursor().catch(() => null);
     if (!to) return null;
     moved?.(to);
@@ -3035,40 +3051,39 @@ function stepBackdrop(dt) {
 }
 
 /* ---------- loop ---------- */
-/** Frames a second while the window is hidden: the World hears of an arrival within a tenth of a second. */
+/** Ticks a second while the window is hidden: the World hears of an arrival within a tenth of a second. */
 const HIDDEN_FPS = 10;
-/** The last error the frame loop logged, so one that keeps recurring is reported once, not per frame. */
+/** The last error the page logged, so one that keeps recurring is reported once, not once a frame. */
 let frameErr = null;
+/** Logs `err` unless its message is the one already logged: a step that throws the same way every time says so once. */
+function noteFrameErr(err) {
+  const msg = err?.message ?? String(err);
+  if (msg === frameErr) return;
+  frameErr = msg;
+  console.error(err);
+}
+/** When the last frame was drawn (ms), and when a draw whose timestamp had not advanced past the last one was last logged. */
+let drawnAt = null, stalls = 0, stallLoggedAt = -Infinity;
 /**
- * Frames whose timestamp was not past the one before (no time to step), and when that was last logged (ms):
- * where these timestamps come from is not known yet. Logged at most once a minute, with the count so far. The first frame is
- * left out: the loop starts its count at the page's clock, which may be ahead of the first frame's timestamp.
+ * Frames per second the page steps and draws now. The simulation steps at RESTING_FPS while the window is shown and
+ * at HIDDEN_FPS while it is hidden, whatever the display does: a covered window keeps its timers. Drawing follows
+ * the display: `prefs.frameRate` while the body moves (its layout's `moving`), changes figure, look or size, and
+ * always while `lockFrameRate` is on, RESTING_FPS otherwise; a rate of 0, or one above the display's, draws on
+ * every refresh.
  */
-let stalls = 0, stallLoggedAt = -Infinity, framed = false;
+function pace() {
+  // a switch of figure or look, or a size on its way, is motion too: at the resting rate it would show as stutter
+  const full = prefs.lockFrameRate || !!at()?.moving || (!!host && drawnScale.moving) || performance.now() < smoothUntil;
+  return { tick: windowShown ? RESTING_FPS : HIDDEN_FPS, draw: full ? prefs.frameRate : RESTING_FPS };
+}
 /**
- * Frames per second: `prefs.frameRate` while the body moves (its layout's `moving`), changes figure, look or size, and
- * always while `lockFrameRate` is on, RESTING_FPS otherwise; a frame rate of 0, or one above the display's, draws on every display refresh. Each frame
- * redraws what changed in the figure, so the window's CPU and GPU time grows with this rate.
- *
- * While the pet window is hidden, frames come at HIDDEN_FPS: the clock, the orders, the bubbles' text and the body's
- * motion go on, so a walk still arrives and a line still runs out, but the body is not drawn, nothing on the stage is
- * placed, the screen behind is not sampled and the streaming layer gets no frames.
- *
- * Each frame advances the clock by the time since the frame before, in steps (frame-loop.js); the page's orders and
- * the body take every step, and only the last one is drawn.
+ * Steps the page `steps` seconds: its clock, the orders, the bubbles' text, the status and the body. The loop runs
+ * it on a timer, so a covered or hidden window keeps its simulation: a line types out, `pet_ask` times out and a
+ * walk arrives while nothing is drawn.
  */
-function frame(steps, now, last) {
-  const drawn = windowShown;
-  if (framed && now <= last) {
-    stalls++;
-    if (performance.now() - stallLoggedAt > 60_000) {
-      stallLoggedAt = performance.now();
-      console.warn(`[pet] 帧时间戳没有前进(累计 ${stalls} 次):now=${now} 上一帧=${last} 页面=${document.visibilityState} 焦点=${document.hasFocus()} 模式=${at()?.mode ?? '-'}`);
-    }
-  }
-  framed = true;
+function tick(steps) {
   try {
-    steps.forEach((dt, i) => {
+    for (const dt of steps) {
       T += dt;
       stepActs();
       stepDialog(dt);
@@ -3079,38 +3094,58 @@ function frame(steps, now, last) {
       const optionCount = item?.kind === 'ask' && !item.confirm && item.optsShown && !item.answered ? item.options.length : 0;
       setBody({ dialogOpen: !!item || !!listen.phase, optionCount, still: !menu.hidden });
       if (drawnScale.step(dt)) body?.set({ bounds: bounds() });
-      body?.tick(dt, drawn && i === steps.length - 1);
-    });
+      // false: drawing is the other clock's, and a window that gets no refresh gets no draw
+      body?.tick(dt, false);
+    }
+  } catch (err) {
+    // a throwing step must not take the loop with it: a broken figure throws again on every step it takes
+    noteFrameErr(err);
+  }
+  // a wait that throws is over for this step, and the rest of the waits it was queued with still run
+  for (const done of afterFrame.splice(0)) {
+    try { done(); } catch (err) { console.error(err); }
+  }
+}
+/**
+ * Draws the page from the state the ticks left it in: the body, its bubbles, its controls, the stage behind it
+ * and the layer the stream takes. The loop runs it on display refreshes; a hidden window draws nothing.
+ */
+function draw(now) {
+  if (!windowShown) return;
+  // a timestamp not past the last draw's has no time to draw over; where such timestamps come from is not known yet
+  if (drawnAt !== null && now <= drawnAt) {
+    stalls++;
+    if (performance.now() - stallLoggedAt > 60_000) {
+      stallLoggedAt = performance.now();
+      console.warn(`[pet] 帧时间戳没有前进(累计 ${stalls} 次):now=${now} 上一帧=${drawnAt} 页面=${document.visibilityState} 焦点=${document.hasFocus()} 模式=${at()?.mode ?? '-'}`);
+    }
+  }
+  const dt = drawnAt === null ? 0 : Math.min(MAX_GAP, Math.max(0, (now - drawnAt) / 1000));
+  drawnAt = now;
+  try {
+    // the body draws the state the ticks advanced
+    body?.tick(0, true);
+    // in a tab the body is drawn at size 1: a wide one is shrunk to the room the stage has
     const l = at();
     if (!host && l && !l.moving && !l.pressing) {
       const S = shrinkToBox(tabS, tabRoom(), l.box);
       if (S !== tabS) { tabS = S; body.set({ bounds: bounds() }); }
     }
-    if (drawn) {
-      const dt = steps.reduce((a, b) => a + b, 0);
-      stepBackdrop(dt);
-      stepTools();
-      stepWheel();
-      stepSlider();
-      stepFade();
-      stepLend();
-      layout(dt);
-      stepInputShape();
-      // the frame's own time, so the layer shows frames as far apart as they were drawn
-      if (overlayOn) host.overlayFrame(overlayRect(), performance.timeOrigin + now);
-    }
+    stepBackdrop(dt);
+    stepTools();
+    stepWheel();
+    stepSlider();
+    stepFade();
+    stepLend();
+    layout(dt);
+    stepInputShape();
+    // the frame's own time, so the layer shows frames as far apart as they were drawn
+    if (overlayOn) host.overlayFrame(overlayRect(), performance.timeOrigin + now);
   } catch (err) {
-    // a throwing step must not take the loop with it: the next frame is only asked for after this returns, and
-    // without it the pet freezes for good (a broken figure throws again on every frame it draws)
-    const msg = err?.message ?? String(err);
-    if (msg !== frameErr) { frameErr = msg; console.error(err); }
+    // a throwing draw must not take the loop with it: a broken figure throws again on every frame it draws
+    noteFrameErr(err);
   }
-  for (const done of afterFrame.splice(0)) done();
-  // a switch of figure or look, or a size on its way, is motion too: at the resting rate it would show as stutter
-  const full = drawn && (prefs.lockFrameRate || !!at()?.moving || (!!host && drawnScale.moving) || performance.now() < smoothUntil);
-  // a moving rate of 0 draws on every display refresh
-  return { fps: full ? prefs.frameRate : drawn ? RESTING_FPS : HIDDEN_FPS, refresh: full };
 }
 addEventListener('pagehide', reportPosition);
 // drawn frames stop while the window is hidden or occluded, which `rendering()` reads
-runFrames(frame, { refreshed: () => { if (windowShown) lastFrameAt = performance.now(); } });
+runFrames({ tick, draw, pace }, { refreshed: () => { if (windowShown) lastFrameAt = performance.now(); } });

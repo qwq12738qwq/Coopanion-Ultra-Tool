@@ -64,7 +64,10 @@ export function createRig(canvas, model) {
   const textures = new Map(), sources = new Map();
   function upload(key, src) {
     if (disposed) return null;
+    // the source is kept even through a loss, so the restore makes this texture again after `webglcontextrestored`
     sources.set(key, src);
+    // a lost context has no GL objects to call, as in render
+    if (lost || gl.isContextLost()) return null;
     let t = textures.get(key);
     if (!t) { t = gl.createTexture(); textures.set(key, t); }
     gl.bindTexture(gl.TEXTURE_2D, t);
