@@ -150,7 +150,7 @@ const BUBBLE_SIZE_MIN = .8, BUBBLE_SIZE_MAX = 1.6;
 const BUBBLE_SPEED_MIN = .5, BUBBLE_SPEED_MAX = 2;
 /** The longest fixed bubble hold in seconds, as BUBBLE_HOLD_MAX in the World's config.ts; 固定 first shows HOLD_START, about the automatic hold of a 50-character line at bubble speed 1 (1.6 + 50 × .07). */
 const BUBBLE_HOLD_MAX = 60, HOLD_START = 5;
-const FRAME_RATES = [60, 120, 144, 0];
+const FRAME_RATES = [30, 60, 120, 144, 0];
 /** The transparency range in percent and its step, as FADE_MAX and FADE_STEP in the World's config.ts. */
 const FADE_MAX = 95, FADE_STEP = 5;
 
