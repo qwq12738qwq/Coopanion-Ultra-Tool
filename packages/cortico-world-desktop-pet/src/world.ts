@@ -56,11 +56,12 @@ import { ASK_OPTION_MAX, petToolDecls } from './tools.ts';
 import { COO, figurePacks, lookOf, modelName, nameIn, packFor, type FigurePack, type MoveTarget, type PackProblem, type PackScan } from './packs.ts';
 import { moveChange, moveTable, readMove } from './moves.ts';
 import { Cua } from './cua/cua.ts';
-import { CUA_OFF_TOOL_DECLS } from './cua/tools.ts';
+import { CUA_OFF_TOOL_DECLS, CUA_TOOL_DECLS } from './cua/tools.ts';
 import type { Answer } from './cua/engine-ipc.ts';
 import { PackImporter } from './pack-import.ts';
 import { dressTable, planSettings, sayScale, type SettingChange } from './self.ts';
-import { FIREWORKS_WORD, MODEL_TEXT, type ModelLanguage, type ModelText, type NoPortrait } from './model-text.ts';
+import { FIREWORKS_WORD, MODEL_TEXT, type McpServiceLine, type ModelLanguage, type ModelText, type NoPortrait } from './model-text.ts';
+import { installPackage, isServiceId, McpRegistry, moveMcpDir, rearrangeMcpDir, type McpServiceRecord, type McpServiceState, type McpToolView } from './mcp/index.ts';
 
 /** The console panels, titled in `language`. */
 function desktopPetPanelDecls(language: Language = 'zh'): WorldPanelDecl[] {
@@ -68,6 +69,7 @@ function desktopPetPanelDecls(language: Language = 'zh'): WorldPanelDecl[] {
   return [
     { id: 'pet', ...p.pet, getMethods: ['state'] },
     { id: 'voice', ...p.voice, getMethods: ['state'] },
+    { id: 'mcp', ...p.mcp, getMethods: ['state'] },
   ];
 }
 
@@ -125,6 +127,42 @@ const HOLD_PRE_ROLL_FRAMES = Math.ceil((TAP_MAX_MS + 2 * HOTKEY_POLL_MS) / FRAME
  * segmenter is flushed when the key goes up, and frames that arrive later are not used.
  */
 const MIC_RELEASE_MS = 500;
+/** What the MCP panel draws: one row per service, each with the tools it adds. */
+export interface McpPanelState {
+  services: Array<{
+    id: string; name: string; description?: string; owner: 'pet' | 'user';
+    status: string; reason?: string; enabled: boolean; spec: string;
+    /** `name` is the service's own tool name, the one `call` takes; `worldName` is the World tool it becomes. */
+    tools: Array<{ name: string; worldName: string; description: string; tags: string[] }>;
+  }>;
+}
+
+/** The logger a panel-made call reports under when the World has none: the panel calls only while mounted, so this is a stand-in, not a path. */
+const CONSOLE_LOG: Logger = {
+  trace: () => {}, debug: () => {}, info: () => {}, warn: () => {}, error: () => {}, emit: () => {},
+  child: () => CONSOLE_LOG,
+};
+
+/** The key a service's secret is known by, as the registry and the service record name it. */
+export const mcpSecretKey = (id: string, name: string) => `mcp.${id}.${name}`;
+
+/**
+ * The deployment secret that holds it. A key naming a service reads as `mcp.<id>.<NAME>`, which a `.env` line
+ * cannot hold (`ctx.storeSecret` takes environment variable names), so both sides go through this one spelling.
+ */
+export const mcpEnvName = (key: string) => key.toUpperCase().replace(/[^A-Z0-9_]/g, '_').replace(/^([0-9])/, '_$1');
+
+/** A service id made from a program or package name the panel's install box was given. */
+const serviceIdFor = (spec: string): string => {
+  const short = spec.split(/[\\/]/).pop() ?? spec;
+  const id = short.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+  return isServiceId(id) ? id : 'service';
+};
+
+/** Longest an MCP service gets to handshake and list its tools before it is taken as failed. */
+const MCP_START_TIMEOUT_MS = 15_000;
+/** The tool names this World declares itself, MCP apart; a service tool may not take one of them. */
+const OWN_TOOL_NAMES: ReadonlySet<string> = new Set([...petToolDecls().map((d) => d.name), ...CUA_TOOL_DECLS.map((d) => d.name), ...CUA_OFF_TOOL_DECLS.map((d) => d.name)]);
 /** Holidays the bot is told of, by the person's local date: `MM-DD` every year, `YYYY-MM-DD` once. */
 const HOLIDAYS: Record<keyof ModelText['holiday'], string> = { christmas: '12-25', newYear2027: '2027-01-01' };
 const HOLIDAY_TYPE = 'desktop-pet.holiday';
@@ -260,6 +298,22 @@ export interface DesktopPetWorldOptions {
   packRoots?: () => string[];
   /** The one of them the dressing page installs packs into (src/pack-import.ts); without it the page offers no import. */
   packDir?: () => string;
+  /**
+   * Where MCP services lived before the app kept them in the workspace; moved into `mcpDir` at start, once.
+   * The app that named a workspace sets `<dataDir>/mcp`.
+   */
+  mcpPreviousDir?: string;
+  /** The MCP directory (`<workspaceDir>/mcp`); without it the World has no MCP services and no MCP tools. */
+  mcpDir?: string;
+  /**
+   * Where MCP services run: their code stays in `mcpDir`, their runtime state (browser profiles, locks,
+   * logs) lands here, one directory per service. Without it a service runs from its own code directory.
+   */
+  mcpRuntimeDir?: string;
+  /** A service's key, by the name `mcp.<id>.<NAME>`; absent, services get none. */
+  mcpSecret?: (name: string) => string;
+  /** Writes one, from the MCP panel; absent, the panel offers no key box. */
+  storeMcpSecret?: (name: string, value: string) => void;
   /** Called after the bot changed settings itself (`pet_set`), so an app watching the config knows it was not the person. */
   onBotChange?: () => void;
   /** Called when the pet window comes onto the desktop or leaves it: shown or hidden, opened or closed. */
@@ -509,6 +563,17 @@ export class DesktopPetWorld implements World {
   private readonly status: StatusTracker;
   /** Computer use; its tools and its part of the environment prompt are there while `cua.enabled` is on. */
   private readonly cua: Cua;
+  /**
+   * MCP services, one registry per instance so a rebuilt World leaves no dead service's tools behind.
+   * Created in `start`, where the host's logger is at hand; null when the app named no directory.
+   */
+  private mcp: McpRegistry | null = null;
+  /** The MCP directory the registry reads and writes; null when the app named none. */
+  private readonly mcpDir: string | null;
+  /** Where MCP services run, out of the workspace; null when the app named none. */
+  private readonly mcpRuntimeDir: string | null;
+  /** Key values for services, read through the deployment's secret store at each use. */
+  private readonly mcpSecret: (name: string) => string;
   private phase: RunPhase | null = null;
   /** The person's messages (typed, spoken) not yet delivered to the bot, by cursor. */
   private readonly pendingChat = new Set<number>();
@@ -524,6 +589,16 @@ export class DesktopPetWorld implements World {
 
   constructor(private readonly opts: DesktopPetWorldOptions) {
     this.cfg = opts.cfg;
+    this.mcpDir = opts.mcpDir ?? null;
+    this.mcpRuntimeDir = opts.mcpRuntimeDir ?? null;
+    this.mcpSecret = (name) => {
+      try {
+        return opts.mcpSecret?.(name) ?? '';
+      } catch (err) {
+        this.log?.warn(`MCP 密钥 ${name} 读取失败`, err);
+        return '';
+      }
+    };
     this.sized = { figure: this.cfg.skin.figure ?? COO, scale: this.cfg.window.scale };
     this.cua = new Cua({
       cfg: () => this.cfg.cua,
@@ -751,6 +826,7 @@ export class DesktopPetWorld implements World {
     this.startCursor = host.store.latestCursor() + 1;
     this.log = host.log;
     this.cua.start(host);
+    await this.startMcp(host);
     // the words and targets the prompt is rendered with, until the bot is told otherwise
     this.toldVocab = this.vocab();
     this.toldMoves = this.moves();
@@ -842,6 +918,8 @@ export class DesktopPetWorld implements World {
     await this.api?.stop();
     await this.server.stop();
     await this.cua.stop();
+    await this.mcp?.stop().catch(() => {});
+    this.mcp = null;
     this.host = null;
   }
 
@@ -2309,6 +2387,11 @@ export class DesktopPetWorld implements World {
 
   /* ---------- tools ---------- */
 
+  /**
+   * The tools of this moment: the World's own, then the MCP services'. The MCP list is a cached read and this
+   * method never throws: a throw here unmounts the whole World (`world.ts` of Core), so a broken registry costs
+   * its own tools and nothing else.
+   */
   tools(): ToolDef[] {
     const handlers: Record<string, ToolDef['handler']> = {
       pet_say: (args) => this.say(args),
@@ -2319,10 +2402,218 @@ export class DesktopPetWorld implements World {
       pet_set: (args) => this.setSettings(args),
       pet_quiet: (args) => this.setQuiet(args),
       pet_cua_open_settings: async () => this.openCuaSettings(),
+      mcp_register: (args) => this.mcpRegister(args),
+      mcp_unregister: (args) => this.mcpUnregister(args),
+      mcp_list: () => Promise.resolve(this.mcpListOutcome()),
+      mcp_call: (args, ctx) => this.mcpCall(args, ctx),
     };
-    const own = petToolDecls(this.appLanguage).map((decl) => ({ ...decl, handler: handlers[decl.name], ...(decl.name === 'pet_move_to' ? { interruptible: true } : {}) }));
-    if (this.cuaOn) return [...own, ...this.cua.tools()];
-    return this.cuaCanOpen ? [...own, ...CUA_OFF_TOOL_DECLS.map((decl) => ({ ...decl, handler: handlers[decl.name] }))] : own;
+    const decls = petToolDecls(this.appLanguage).map((decl) => ({ ...decl, handler: handlers[decl.name], ...(decl.name === 'pet_move_to' ? { interruptible: true } : {}) }));
+    const own = this.cuaOn ? [...decls, ...this.cua.tools()]
+      : this.cuaCanOpen ? [...decls, ...CUA_OFF_TOOL_DECLS.map((decl) => ({ ...decl, handler: handlers[decl.name] }))] : decls;
+    return [...own, ...this.mcpTools()];
+  }
+
+  /** The MCP tools as they stand, from the registry's cache; empty when there is no registry or it throws. */
+  private mcpTools(): ToolDef[] {
+    if (!this.mcp) return [];
+    try {
+      return this.mcp.toolDefs();
+    } catch (err) {
+      this.log?.warn('MCP 工具表读取失败,本次不提供 MCP 工具', err);
+      return [];
+    }
+  }
+
+  /* ---------- MCP ---------- */
+
+  /**
+   * Moves the MCP directory into the workspace the first time the app starts with one: `plugins.json`, the older
+   * `pet/` tree and the current service directories. A failure is logged and the World goes on with the new
+   * directory; the old one is left as it was, so the next start tries the same move again.
+   */
+  private migrateMcp(log: Logger): void {
+    const from = this.opts.mcpPreviousDir;
+    if (!this.mcpDir || !from) return;
+    const { moved, error } = moveMcpDir(from, this.mcpDir);
+    if (error) log.warn(`MCP 目录没有搬进工作区,这次从新目录开始:${from} → ${this.mcpDir}`, error);
+    else if (moved) log.info(`MCP 目录已搬进工作区:${from} → ${this.mcpDir}`);
+  }
+
+  /**
+   * Rearranges `<mcpDir>` into `<id>/manifest.json`: the older `pet/<id>/plugin.json` is moved up and renamed. A
+   * failure is logged and the World goes on with the services the current layout holds; the next start retries the
+   * same rearrange.
+   */
+  private rearrangeMcp(log: Logger): void {
+    if (!this.mcpDir) return;
+    const { moved, error } = rearrangeMcpDir(this.mcpDir);
+    if (error) log.warn(`MCP 目录没有重排成 <id>/manifest.json,这次读不到还留在 pet/ 里的服务:${this.mcpDir}`, error);
+    else if (moved) log.info(`MCP 目录已重排成 <id>/manifest.json:${this.mcpDir}`);
+  }
+
+  /**
+   * Starts the MCP registry: moves what an older app kept elsewhere into `<mcpDir>`, rearranges its services,
+   * reads it, starts every enabled service, caches their tools. Nothing here may fail the mount — a World whose
+   * `start` throws is not mounted at all, pet and all — so a registry that will not start is logged and left out,
+   * and the service states say the rest.
+   */
+  private async startMcp(host: WorldHost): Promise<void> {
+    if (!this.mcpDir) return;
+    this.migrateMcp(host.log);
+    this.rearrangeMcp(host.log);
+    try {
+      this.mcp = new McpRegistry({
+        dir: this.mcpDir,
+        ...(this.mcpRuntimeDir ? { runtimeDir: this.mcpRuntimeDir } : {}),
+        log: host.log.child('mcp'),
+        // the World's own names: a service tool may not shadow a pet or computer-use tool
+        toolNameTaken: (name) => this.toolNameTaken(name),
+        // a missing or malformed secret leaves the service without it, rather than failing the mount
+        secret: (name) => this.mcpSecret(name),
+        // bounds the handshake and the listing so a slow service cannot hold the mount; its `tools/call`
+        // keeps the protocol's own request deadline
+        startTimeoutMs: MCP_START_TIMEOUT_MS,
+        // the registry's table is what `tools()` reads, so every change of it is a change of the World's tools
+        onChange: () => this.reloadTools(),
+      });
+      await this.mcp.start();
+    } catch (err) {
+      this.log?.warn('MCP 服务没有启动,本次没有 MCP 工具', err);
+      this.mcp = null;
+    }
+  }
+
+  /**
+   * Whether this World already has the name: its `pet_*` declarations and the computer-use set of both states,
+   * so an MCP tool never shadows one of those and CUA names stay as they are. MCP tools never collide with each
+   * other here: the registry drops the second of a pair within one rebuild, and reading its own table back would
+   * make every tool clash with the copy the previous rebuild left.
+   * The registry asks this for every tool at each rebuild, so it must stay cheap and must not throw.
+   */
+  private toolNameTaken(name: string): boolean {
+    return OWN_TOOL_NAMES.has(name);
+  }
+
+  /** `mcp_register`: writes the service under `<mcpDir>/<id>`, starts it, and keeps it only if it lists tools. */
+  private async mcpRegister(args: Record<string, unknown>): Promise<ToolOutcome> {
+    const t = this.t;
+    if (!this.mcp) return { text: t.mcpOff('mcp_register'), failed: true };
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!isServiceId(id)) return { text: t.mcpFailed('mcp_register', `The id ${JSON.stringify(id)} is invalid: lower-case letters, digits and hyphens only, at most 32 characters.`), failed: true };
+    if (!name) return { text: t.mcpFailed('mcp_register', 'name is empty.'), failed: true };
+    // the person's installs are theirs to change; a pet service of the same id is replaced below
+    const existing = this.serviceState(id);
+    if (existing?.owner === 'user') return { text: t.mcpUserOwned(id, this.userName), failed: true };
+    const files = this.mcpFiles(args.files);
+    if (!files.ok) return { text: files.reason === null ? t.mcpNoFiles() : t.mcpBadFiles(files.reason), failed: true };
+    const transport = this.mcpTransport(args.transport, id);
+    if (!transport.ok) return { text: t.mcpFailed('mcp_register', transport.reason), failed: true };
+    const record: McpServiceRecord = {
+      id, owner: 'pet', name, transport: transport.transport, enabled: true,
+      installedAt: new Date().toISOString(),
+      ...(typeof args.description === 'string' && args.description.trim() ? { description: args.description.trim() } : {}),
+    };
+    // the registry writes `files` first and then `manifest.json`; a failure clears the directory it made
+    const result = await this.mcp.register(record, { files: files.files });
+    if (!result.ok) return { text: t.mcpFailed('mcp_register', result.reason), failed: true };
+    return { text: t.mcpRegistered(id, result.service.name, result.service.tools.map((tool) => tool.worldName), existing !== null) };
+  }
+
+  /** `mcp_unregister`: a pet service only; the person's installs are refused with the reason. */
+  private async mcpUnregister(args: Record<string, unknown>): Promise<ToolOutcome> {
+    const t = this.t;
+    if (!this.mcp) return { text: t.mcpOff('mcp_unregister'), failed: true };
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    const state = this.serviceState(id);
+    if (!state) return { text: t.mcpNoService('mcp_unregister', id), failed: true };
+    if (state.owner !== 'pet') return { text: t.mcpNotYours(id, this.userName), failed: true };
+    const result = await this.mcp.unregister(id);
+    if (!result.ok) return { text: t.mcpFailed('mcp_unregister', result.reason), failed: true };
+    return { text: t.mcpUnregistered(id, state.name) };
+  }
+
+  /** `mcp_list`: the same table `{{pet.mcp}}` shows, as a receipt. */
+  private mcpListOutcome(): ToolOutcome {
+    return { text: this.t.mcpList(this.userName, this.mcpLines()) };
+  }
+
+  /** `mcp_call`: a tool of one service, by the service's own tool name. */
+  private async mcpCall(args: Record<string, unknown>, ctx: ToolCallContext): Promise<ToolOutcome> {
+    const t = this.t;
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    const tool = typeof args.tool === 'string' ? args.tool.trim() : '';
+    if (!this.mcp) return { text: t.mcpOff('mcp_call'), failed: true };
+    if (!this.serviceState(id)) return { text: t.mcpNoService('mcp_call', id), failed: true };
+    if (!tool) return { text: t.mcpFailed('mcp_call', 'tool is empty.'), failed: true };
+    const callArgs = args.args && typeof args.args === 'object' && !Array.isArray(args.args) ? args.args : {};
+    return this.mcp.call(id, tool, callArgs, ctx);
+  }
+
+  /**
+   * Asks the loop to read this World's tools again after the registry changed them. The loop rebuilds the
+   * table at once when no batch is running, and before its next request when one is; either way the registry
+   * stays the only record of which services are running. The cast is where two sources meet: `reloadTools`
+   * is added to `WorldHost` by a patch applied to the staged Cortico, while type checking reads the clean
+   * submodule. Optional throughout: without the patch the table waits for the next rebuild of the prefix.
+   */
+  private reloadTools(): void {
+    (this.host as (WorldHost & { reloadTools?: () => void }) | null)?.reloadTools?.();
+  }
+
+  /** The state of one service as the registry has it now, without trusting the registry to behave. */
+  private serviceState(id: string): McpServiceState | null {
+    if (!this.mcp || !id) return null;
+    try {
+      return this.mcp.services().find((s) => s.id === id) ?? null;
+    } catch (err) {
+      this.log?.warn('MCP 服务状态读取失败', err);
+      return null;
+    }
+  }
+
+  /**
+   * `files` of `mcp_register` as the registry takes them: paths relative to the service directory and inside it.
+   * A service is at least one file, so an absent or empty list comes back with `reason: null`.
+   */
+  private mcpFiles(raw: unknown): { ok: true; files: Record<string, string> } | { ok: false; reason: string | null } {
+    if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return { ok: false, reason: null };
+    if (!Array.isArray(raw)) return { ok: false, reason: String(raw) };
+    const files: Record<string, string> = {};
+    for (const item of raw) {
+      const file = (item ?? {}) as { path?: unknown; content?: unknown };
+      const path = typeof file.path === 'string' ? file.path.trim() : '';
+      if (!path || typeof file.content !== 'string') return { ok: false, reason: path || '(a file without a path)' };
+      // `writePetFile` refuses these too; checking here keeps the receipt about the path rather than a write error
+      if (path.split('/').some((part) => part === '..' || part === '.' || part === '') || path.includes('\\') || /^[A-Za-z]:/.test(path)) return { ok: false, reason: path };
+      if (path in files) return { ok: false, reason: path };
+      files[path] = file.content;
+    }
+    return { ok: true, files };
+  }
+
+  /**
+   * `transport` of `mcp_register`, or the stdio one implied by `files`: `node index.mjs` with the cwd in the
+   * service's runtime directory. `process.execPath` is the Core's own executable, which runs as Node under
+   * Electron (`ELECTRON_RUN_AS_NODE`), and the child inherits that variable.
+   */
+  private mcpTransport(raw: unknown, id: string): { ok: true; transport: McpServiceRecord['transport'] } | { ok: false; reason: string } {
+    if (raw === undefined) {
+      return { ok: true, transport: { kind: 'stdio', command: process.execPath, args: ['index.mjs'], cwd: this.mcp?.runtimeDirOf(id) } };
+    }
+    const value = raw as { kind?: unknown; command?: unknown; args?: unknown; url?: unknown };
+    if (value.kind === 'stdio') {
+      const command = typeof value.command === 'string' ? value.command.trim() : '';
+      if (!command) return { ok: false, reason: 'transport.command is empty.' };
+      const list = Array.isArray(value.args) ? value.args.filter((a): a is string => typeof a === 'string') : [];
+      return { ok: true, transport: { kind: 'stdio', command, args: list, cwd: this.mcp?.runtimeDirOf(id) } };
+    }
+    if (value.kind === 'http') {
+      const url = typeof value.url === 'string' ? value.url.trim() : '';
+      if (!/^https?:\/\//.test(url)) return { ok: false, reason: `transport.url ${JSON.stringify(url)} is not an http(s) address.` };
+      return { ok: true, transport: { kind: 'http', url } };
+    }
+    return { ok: false, reason: 'transport.kind must be stdio or http.' };
   }
 
   private notConnected(tool: string): ToolOutcome {
@@ -2557,7 +2848,22 @@ export class DesktopPetWorld implements World {
       'pet.self': this.selfText(),
       'pet.chat': this.opts.controls?.openChat ? t.chatPage(user) : '',
       'pet.reply': reply ? t.reply(user, reply) : '',
+      'pet.mcp': t.mcp(user, this.mcpLines()),
     };
+  }
+
+  /** `{{pet.mcp}}`: the services and the tools each adds; the registry's cache, never a connection. */
+  private mcpLines(): McpServiceLine[] {
+    if (!this.mcp) return [];
+    try {
+      return this.mcp.services().map((s) => ({
+        id: s.id, name: s.name, owner: s.owner, status: s.status, reason: s.error,
+        tools: s.tools.map((tool) => tool.worldName),
+      }));
+    } catch (err) {
+      this.log?.warn('MCP 服务状态读取失败,环境提示词里不列服务', err);
+      return [];
+    }
   }
 
   /** `{{pet.self}}`: which `pet_set` items change at once and which are asked first, or that none can change. */
@@ -2726,7 +3032,86 @@ export class DesktopPetWorld implements World {
         }
       }
     }
+    if (panel === 'mcp') return this.mcpInvoke(method, args);
     throw new Error(this.ui.console.unknownMethod(`${panel}.${method}`));
+  }
+
+  /**
+   * The MCP panel's methods (`src/webui/mcp-panel.ts` draws it): `state` for the whole list, then one method per
+   * change, each answering with the state after it so the page redraws from one shape. A method that cannot run
+   * throws, and the page shows the message beside the control.
+   */
+  private async mcpInvoke(method: string, args: unknown[]): Promise<unknown> {
+    const arg = args[0] && typeof args[0] === 'object' ? args[0] as Record<string, unknown> : {};
+    const id = typeof arg.id === 'string' ? arg.id : '';
+    const mcp = this.mcp;
+    /** The registry of a panel that is on; without one there is nothing to show or change. */
+    const need = (): McpRegistry => {
+      if (!mcp) throw new Error(this.ui.mcp.off);
+      return mcp;
+    };
+    /** A change that the registry refused, as the page's error text. */
+    const done = async (result: Promise<{ ok: boolean; reason?: string }>): Promise<McpPanelState> => {
+      const r = await result;
+      if (!r.ok) throw new Error(r.reason ?? this.ui.mcp.failed);
+      return this.mcpState();
+    };
+    switch (method) {
+      case 'state': return this.mcpState();
+      case 'install': {
+        const spec = typeof arg.spec === 'string' ? arg.spec.trim() : '';
+        if (!spec) throw new Error(this.ui.mcp.specEmpty);
+        const extra = Array.isArray(arg.args) ? arg.args.filter((a): a is string => typeof a === 'string') : [];
+        // 面板给的是包名，不是命令：先装进 MCP 目录，再从包自己的 bin 读出处要跑的文件
+        need();
+        const installed = await installPackage(this.mcpDir!, spec, extra);
+        if (!installed.ok) throw new Error(installed.reason);
+        return done(need().install({
+          id: typeof arg.id === 'string' && isServiceId(arg.id) ? arg.id : serviceIdFor(spec),
+          owner: 'user',
+          name: typeof arg.name === 'string' && arg.name.trim() ? arg.name.trim() : spec,
+          transport: { kind: 'stdio', command: installed.command, args: installed.args },
+          enabled: true,
+          installedAt: new Date().toISOString(),
+        }));
+      }
+      case 'uninstall': return done(need().uninstall(id));
+      case 'enable': return done(need().setEnabled(id, true));
+      case 'disable': return done(need().setEnabled(id, false));
+      case 'call': {
+        const tool = typeof arg.tool === 'string' ? arg.tool.trim() : '';
+        if (!tool) throw new Error(this.ui.mcp.toolEmpty);
+        const callArgs = arg.args && typeof arg.args === 'object' && !Array.isArray(arg.args) ? arg.args : {};
+        return need().call(id, tool, callArgs, { role: 'webui', log: this.log ?? CONSOLE_LOG });
+      }
+      // the value goes to the deployment's secrets and never comes back; only whether one is set is shown
+      case 'setSecret': {
+        const name = typeof arg.name === 'string' ? arg.name.trim() : '';
+        const value = typeof arg.value === 'string' ? arg.value : '';
+        if (!name) throw new Error(this.ui.mcp.secretName);
+        if (!this.opts.storeMcpSecret) throw new Error(this.ui.mcp.noSecretStore);
+        this.opts.storeMcpSecret(mcpSecretKey(id, name), value);
+        return this.mcpState();
+      }
+    }
+    throw new Error(this.ui.console.unknownMethod(`mcp.${method}`));
+  }
+
+  /** The MCP panel's state, as `src/webui/mcp-panel.ts` draws it. */
+  mcpState(): McpPanelState {
+    const services = this.mcpLines().map((line) => {
+      const state = this.serviceState(line.id);
+      return {
+        id: line.id, name: line.name, owner: line.owner, status: line.status,
+        ...(line.reason ? { reason: line.reason } : {}),
+        ...(state?.description ? { description: state.description } : {}),
+        enabled: state?.enabled ?? false,
+        spec: state?.transport === 'http' ? 'http' : `mcp-${line.id}`,
+        // `serverName` is what `call` takes; `worldName` is what the bot sees in its own tool table
+        tools: (state?.tools ?? []).map((tool: McpToolView) => ({ name: tool.serverName, worldName: tool.worldName, description: tool.description, tags: [...tool.tags] })),
+      };
+    });
+    return { services };
   }
 
   /** Downloads the model of `modelEngine()`, chooses that engine, and starts it when voice input is on. */

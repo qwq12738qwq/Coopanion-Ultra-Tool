@@ -3,7 +3,7 @@ import type { Language } from 'cortico/core/language.ts';
 import { runtimesRoot, modelsRoot } from 'cortico/paths.ts';
 import { describeTools, type WorldDefinition, type WorldDescribe } from 'cortico/world.ts';
 import { DESKTOP_PET_DEFAULTS, DESKTOP_PET_ID, DESKTOP_PET_SECRETS, type DesktopPetConfigSection, type PetSkin } from './config.ts';
-import { DesktopPetWorld, modelsDirFor, type PetBotControls } from './world.ts';
+import { DesktopPetWorld, mcpEnvName, modelsDirFor, type PetBotControls } from './world.ts';
 import type { DescribeTool } from './status.ts';
 import type { ModelLanguage } from './model-text.ts';
 import type { Answer } from './cua/engine-ipc.ts';
@@ -22,6 +22,10 @@ const DESCRIBE: WorldDescribe = {
     pet_quiet: { zh: '安静一段时间:关掉音效、停止走动,到时恢复。', en: 'Keeps quiet for a while: sound effects off and standing still until the time is up.' },
     pet_act: { zh: '不说话,播放一串表情或动作。', en: 'Plays a sequence of expressions or motions without speaking.' },
     pet_see_self: { zh: '取一张桌宠身体此刻在屏幕上的图,不含气泡和桌面。', en: "Takes a picture of the pet's body as it is on screen right now, without bubbles or the desktop." },
+    mcp_register: { zh: '注册一个自己写的 MCP 服务:写入文件、启动、验证工具;下一轮起可调用。', en: 'Registers an MCP service of its own: writes the files, starts it, checks its tools; callable from the next turn.' },
+    mcp_unregister: { zh: '删除自己注册的 MCP 服务及它的工具;使用者安装的不能删。', en: 'Removes an MCP service it registered and its tools; one the person installed is not its to remove.' },
+    mcp_list: { zh: '列出 MCP 服务、归属、状态与工具名。', en: 'Lists the MCP services with their owner, state and tool names.' },
+    mcp_call: { zh: '按服务 id 和工具名调用一个 MCP 工具。', en: 'Calls one MCP tool by service id and tool name.' },
     pet_cua_open_settings: { zh: '电脑操作关着时,把设置窗口打开到它的开关,附风险说明。', en: 'While computer use is off, opens the settings window at its switch, with what it risks.' },
     pet_cua_screenshot: { zh: '截取一块显示器,附鼠标位置与前台窗口标题。', en: 'Captures one display, with the pointer position and the foreground window title.' },
     pet_cua_zoom: { zh: '从屏幕重新截取截图里的一块,读看不清的小字。', en: 'Captures a region of the screenshot again from the screen, for small text.' },
@@ -86,6 +90,13 @@ export interface DesktopPetAssembly {
   onSkin?(skin: PetSkin): void;
   /** More directories of installed figure packs, besides `figures/` in the data directory. */
   packRoots?(): string[];
+  /**
+   * The bot's workspace, the root its own file tools work in. The MCP directory is `mcp/` inside it, so what the
+   * bot writes there it can read back; without a workspace it keeps the directory under `<dataDir>`.
+   */
+  workspaceDir?(): string;
+  /** The MCP directory, `<workspaceDir>/mcp`, each service in `<id>/`; absent means no MCP services. */
+  mcpDir?(): string;
   /** Called after the bot changed its own settings (`pet_set`). */
   onBotChange?(): void;
   /** Called when the pet window comes onto the desktop or leaves it (`onDesktop` of the pet panel's state). */
@@ -113,6 +124,10 @@ export function desktopPetDefinition(assembly: DesktopPetAssembly = {}): WorldDe
     defaults: () => structuredClone(DESKTOP_PET_DEFAULTS),
     // ctx.cfg is the live `worlds.desktop-pet` section: hot keys are read at use
     create: (ctx) => {
+      const workspace = assembly.workspaceDir?.() ?? null;
+      // the registry is the World's own (`DesktopPetWorld.mcp`), so its tools leave with the instance;
+      // the bot reads back what it writes here with its own file tools, whose root is the workspace
+      const mcpDir = assembly.mcpDir?.() ?? join(workspace ?? ctx.dataDir, 'mcp');
       const world = new DesktopPetWorld({
         cfg: ctx.cfg,
         timezone: ctx.timezone,
@@ -129,6 +144,15 @@ export function desktopPetDefinition(assembly: DesktopPetAssembly = {}): WorldDe
         controls: assembly.controls,
         packRoots: () => [join(ctx.dataDir, 'figures'), ...assembly.packRoots?.() ?? []],
         packDir: () => join(ctx.dataDir, 'figures'),
+        mcpDir,
+        // service code stays in the workspace and is readable there; what it writes while running stays here
+        mcpRuntimeDir: join(ctx.dataDir, 'mcp-runtime'),
+        // the app that named a workspace kept its services beside the deployment's data until they moved
+        mcpPreviousDir: workspace && !assembly.mcpDir ? join(ctx.dataDir, 'mcp') : undefined,
+        // a service's key is the deployment's; records hold the name `mcp.<id>.<NAME>`, the `.env` the spelling
+        // `mcpEnvName` gives it, since a `.env` line takes environment variable names and that one has dots
+        mcpSecret: (key) => ctx.secret(mcpEnvName(key)),
+        storeMcpSecret: (key, value) => ctx.storeSecret(mcpEnvName(key), value),
         onBotChange: () => assembly.onBotChange?.(),
         onDesktopChange: (on) => assembly.onDesktopChange?.(on),
         onClickThroughChange: (on) => assembly.onClickThroughChange?.(on),

@@ -107,4 +107,70 @@ export const petToolDecls = (language: Language = 'zh'): Array<Omit<ToolDef, 'ha
     description: 'See yourself as you are drawn on screen at the moment of the call. Returns one picture of the body alone, the figure in its dress, pose and expression on a plain grey backdrop, without bubbles or the desktop, and a line naming the figure and its dress. Fails while the pet window is hidden or not connected: nothing is drawn then.',
     parameters: { type: 'object', properties: {}, required: [] },
   },
+  {
+    name: 'mcp_register',
+    tags: ['act'],
+    description: "Register an MCP service of your own and give it tools, or replace one you registered before. Files go into the pet's own directory for the id, `index.mjs` being the entry unless the transport is given as well; a stdio service starts from that directory, and a single file written without a transport is started as `node index.mjs`. At least one file is required. The call succeeds only once the service answers a tool listing: the receipt names the service, how many tools it adds and which, and those tools are callable from the next turn. It fails with the service's own words — a process that would not start, the end of its error output, a protocol error, a tool name already taken — so the code can be corrected and registered again. An id the person installed is refused: only they can remove it.",
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,31}$', description: 'Service id, lowercase letters, digits and hyphens, at most 32; it becomes part of every tool name (mcp_<id>_<tool>).' },
+        name: { type: 'string', description: 'Name the service shows under in the tool list and the panel.' },
+        description: { type: 'string', description: 'One sentence on what the service is for.' },
+        transport: {
+          description: 'How the service is reached. Omit it when the files carry the entry module: the service then runs as a stdio process with node.',
+          anyOf: [
+            { type: 'object', properties: { kind: { const: 'stdio' }, command: { type: 'string', description: 'Program to run, e.g. node.' }, args: { type: 'array', items: { type: 'string' }, description: 'Its arguments, e.g. ["index.mjs"]; relative paths are read from the service directory.' } }, required: ['kind', 'command', 'args'] },
+            { type: 'object', properties: { kind: { const: 'http' }, url: { type: 'string', description: 'Address of a service already running elsewhere; http or https.' } }, required: ['kind', 'url'] },
+          ],
+        },
+        files: {
+          type: 'array',
+          minItems: 1,
+          description: "Files of the service, written under the pet's directory for this id before it starts; at least one is required, and the whole set is written on each register, so give every file each time. Paths are relative and may not leave the directory.",
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: "Path relative to the service directory, e.g. 'index.mjs'." },
+              content: { type: 'string', description: 'The whole file.' },
+            },
+            required: ['path', 'content'],
+          },
+        },
+      },
+      required: ['id', 'name', 'files'],
+    },
+  },
+  {
+    name: 'mcp_unregister',
+    tags: ['act'],
+    description: 'Remove an MCP service you registered, its directory and its tools. The tools are gone from the next turn. A service the person installed is refused: they remove it in the panel, and you can keep calling its tools meanwhile.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Service id.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'mcp_list',
+    tags: ['read'],
+    description: 'List the MCP services: id and name, whether you registered it or the person installed it, whether it is running or failed and why, and the tools each one adds.',
+    parameters: { type: 'object', properties: {}, required: [] },
+  },
+  {
+    name: 'mcp_call',
+    tags: ['act'],
+    description: 'Call a tool of an MCP service by service id and tool name, with the same effect as calling the tool the service adds (mcp_<id>_<tool>) directly. The receipt is what the service returned, or why it could not be called: no such service, no such tool, the service is not running, or it did not answer in time.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Service id.' },
+        tool: { type: 'string', description: "Tool name as the service declares it, without the mcp_<id>_ prefix; the environment section lists them." },
+        args: { type: 'object', description: "The tool's arguments, as its own schema takes them." },
+      },
+      required: ['id', 'tool'],
+    },
+  },
 ];
