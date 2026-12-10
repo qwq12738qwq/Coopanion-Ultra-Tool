@@ -2,9 +2,10 @@
  * Chat Completions client (`POST <baseUrl>/chat/completions`) for the platforms whose Responses
  * endpoint is missing or takes no images, and for other URLs set to `chat`. The thinking level goes out as
  * `reasoning_effort`, rewritten where the platform takes other values; past reasoning goes back as
- * `reasoning_content` while thinking is on, reasoning before the newest user message only while
- * `keepThinking` holds (`roundReasoning`). Images in tool results move to a
- * user message right after the results, since Chat takes images in user messages only.
+ * `reasoning_content` while thinking is on. Unset, the endpoint follows `keepThinking` and keeps
+ * reasoning before the newest user message only while it holds (`roundReasoning`); an explicit
+ * `pastReasoning` mode projects the history through `projectReasoning`. Images in tool results move
+ * to a user message right after the results, since Chat takes images in user messages only.
  */
 import type { NativeChatMessage } from 'cortico/providers/transport/native-types.ts';
 import type { Logger, ModelSpec, ToolSchema } from 'cortico/core/types.ts';
@@ -12,6 +13,7 @@ import { nullLogger } from 'cortico/core/util.ts';
 import { OpenAIHttpClient } from 'cortico/providers/transport/chat.ts';
 import { dropPastThinking, mapTools, renderMessagesWithMedia, type CompatMediaOptions } from 'cortico/providers/transport/history.ts';
 import { SYNTHETIC_REASONING_TEXT } from 'cortico/providers/transport/responses-input.ts';
+import { DEFAULT_TURN_END_TOOLS, DEFAULT_TURN_WINDOW, projectReasoning, type PastReasoning } from './reasoning.ts';
 import type { Effort, EffortMap } from './vendors.ts';
 
 export interface VendorChatOptions {
@@ -19,6 +21,12 @@ export interface VendorChatOptions {
   apiKey?: string;
   media?: CompatMediaOptions;
   keepThinking?: () => boolean;
+  /** Unset: `keepThinking` decides, as before. */
+  pastReasoning?: () => PastReasoning | undefined;
+  /** Steps `enhanced` keeps within a turn; defaults to `DEFAULT_TURN_WINDOW`. */
+  turnWindow?: () => number;
+  /** Whether the request asks the service for several tool calls in one response. */
+  parallelToolCalls?: () => boolean;
   log?: Logger;
   /** The effort values the platform takes for a model, where they differ from the levels. */
   effort?: (model: string) => EffortMap | undefined;
@@ -73,10 +81,11 @@ function reasoningEffort(spec: ModelSpec, effort: EffortMap = {}): Record<string
 }
 
 /**
- * The reasoning a request carries. The round is everything from the newest user message on: reasoning
- * before it is dropped when `keepThinking` is false, and with `synthetic` an assistant message in the
- * round that calls tools with no reasoning (a call Core built, or one whose reasoning was never
- * recorded) gets `SYNTHETIC_REASONING_TEXT`, as the Responses path sends for the same services.
+ * The reasoning a request carries when no past reasoning mode is set. The round is everything from
+ * the newest user message on: reasoning before it is dropped when `keepThinking` is false, and with
+ * `synthetic` an assistant message in the round that calls tools with no reasoning (a call Core
+ * built, or one whose reasoning was never recorded) gets `SYNTHETIC_REASONING_TEXT`, as the
+ * Responses path sends for the same services.
  */
 function roundReasoning(messages: readonly NativeChatMessage[], opts: { keepThinking: boolean; synthetic: boolean }): NativeChatMessage[] {
   let start = messages.length - 1;
@@ -97,10 +106,19 @@ export class VendorChat extends OpenAIHttpClient {
   }
 
   protected buildBody(spec: ModelSpec, messages: NativeChatMessage[], tools?: ToolSchema[]): Record<string, unknown> {
-    const history = roundReasoning(messages, {
-      keepThinking: this.opts.keepThinking?.() !== false,
-      synthetic: !!spec.thinking && this.opts.syntheticReasoning === true,
-    });
+    const synthetic = !!spec.thinking && this.opts.syntheticReasoning === true;
+    const asked = this.opts.pastReasoning?.();
+    // Core's switch is the floor: an endpoint option only chooses the shape while it is on. Unset keeps
+    // the round-scoped replay below, so the default path is unchanged.
+    const mode = asked === undefined ? undefined : this.opts.keepThinking?.() === false ? 'off' : asked;
+    const history = mode === undefined
+      ? roundReasoning(messages, { keepThinking: this.opts.keepThinking?.() !== false, synthetic })
+      : projectReasoning(messages, {
+        mode,
+        turnEndTools: DEFAULT_TURN_END_TOOLS,
+        turnWindow: this.opts.turnWindow?.() ?? DEFAULT_TURN_WINDOW,
+        synthetic,
+      });
     const body: Record<string, unknown> = {
       model: spec.model,
       messages: imagesAfterResults(renderMessagesWithMedia(history, this.opts.media, { keepReasoning: spec.thinking })),
@@ -108,6 +126,7 @@ export class VendorChat extends OpenAIHttpClient {
     };
     if (spec.temperature !== undefined) body.temperature = spec.temperature;
     if (spec.maxTokens !== undefined) body.max_tokens = spec.maxTokens;
+    if (this.opts.parallelToolCalls?.()) body.parallel_tool_calls = true;
     const mapped = mapTools(tools);
     if (mapped) body.tools = mapped;
     return body;

@@ -33,6 +33,7 @@ import { vendorPrices } from './pricing.ts';
 import { VendorResponses, responsesAudioMime } from './responses.ts';
 import { cooText } from './strings.ts';
 import { plainRemote } from './address.ts';
+import { DEFAULT_TURN_WINDOW, PAST_REASONING_MODES, type PastReasoning } from './reasoning.ts';
 import { PROTOCOLS, VENDORS, effortOf, locate, siteOf, vendorOf, vendorName, type Language as VendorLanguage, type Protocol } from './vendors.ts';
 
 /** vendors.ts spells out Cortico's `Language`; this stops compiling when the two differ. */
@@ -51,6 +52,19 @@ const tiers = (t: CooText['tiers']): ReasoningTier[] => [
 export interface CooOptions {
   /** Unset: the listed service's own protocol, Responses for any other URL. */
   protocol?: Protocol;
+  /** How past reasoning is replayed. Unset: Core's `keepPastThinking` decides, as before. */
+  pastReasoning?: PastReasoning;
+  /**
+   * Steps of reasoning `enhanced` keeps within a turn; unset is `DEFAULT_TURN_WINDOW`. Approximate:
+   * one assistant response with tool calls is one step, and tool results between responses are not
+   * counted.
+   */
+  turnWindow?: number;
+  /**
+   * Ask the service for several tool calls in one response. Unset or false sends nothing, and a
+   * service without support ignores the field.
+   */
+  parallelToolCalls?: boolean;
 }
 
 const cooOptions = (entry: LLMProviderEntry): CooOptions => (entry.options ?? {}) as CooOptions;
@@ -60,6 +74,20 @@ const MODELS_MAX = 2000;
 
 export const protocolOf = (entry: LLMProviderEntry): Protocol =>
   cooOptions(entry).protocol ?? locate(entry.baseUrl)?.site.protocol ?? 'responses';
+
+/** The mode an endpoint asks for; an unrecognised value reads as unset. */
+export const pastReasoningOf = (entry: LLMProviderEntry): PastReasoning | undefined => {
+  const value: unknown = cooOptions(entry).pastReasoning;
+  return (PAST_REASONING_MODES as readonly unknown[]).includes(value) ? value as PastReasoning : undefined;
+};
+
+export const turnWindowOf = (entry: LLMProviderEntry): number => {
+  const value: unknown = cooOptions(entry).turnWindow;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : DEFAULT_TURN_WINDOW;
+};
+
+/** Whether the endpoint asks for parallel tool calls; anything but `true` leaves the field out. */
+export const parallelToolCallsOf = (entry: LLMProviderEntry): boolean => cooOptions(entry).parallelToolCalls === true;
 
 /** The Messages API states an oversized prompt as `prompt is too long`, the Gemini API as a token count over the maximum. */
 function contextOverflow(error: { status: number; body: string }): boolean {
@@ -77,6 +105,15 @@ function optionsGroup(name: string, t: CooText): ConfigGroup {
         [`providers.${name}.options.protocol`]: {
           type: 'string', enum: [...PROTOCOLS], title: t.protocol, description: t.protocolHint,
         },
+        [`providers.${name}.options.pastReasoning`]: {
+          type: 'string', enum: ['', ...PAST_REASONING_MODES], title: t.pastReasoning, description: t.pastReasoningHint,
+        },
+        [`providers.${name}.options.turnWindow`]: {
+          type: 'integer', nullable: true, minimum: 1, title: t.turnWindow, description: t.turnWindowHint,
+        },
+        [`providers.${name}.options.parallelToolCalls`]: {
+          type: 'boolean', title: t.parallelToolCalls, description: t.parallelToolCallsHint,
+        },
       },
     },
   };
@@ -85,6 +122,8 @@ function optionsGroup(name: string, t: CooText): ConfigGroup {
 function normalize(entry: LLMProviderEntry): LLMProviderEntry {
   const options: Record<string, unknown> = { ...entry.options };
   if (options.protocol === '') delete options.protocol;
+  if (options.pastReasoning === '') delete options.pastReasoning;
+  if (options.turnWindow === null) delete options.turnWindow;
   return { ...entry, options };
 }
 
@@ -114,9 +153,13 @@ export const COO = {
   normalize,
   config: (name, _entry, language) => [optionsGroup(name, cooText(language))],
   validateEntry: (entry, language) => {
-    const { protocol } = cooOptions(entry);
+    const { protocol, pastReasoning } = cooOptions(entry);
     if (protocol !== undefined && !PROTOCOLS.includes(protocol))
       throw new Error(cooText(language).badProtocol(PROTOCOLS.join(' / ')));
+    if (pastReasoning !== undefined && !(PAST_REASONING_MODES as readonly string[]).includes(pastReasoning))
+      throw new Error(cooText(language).badPastReasoning(PAST_REASONING_MODES.join(' / ')));
+    const parallel = cooOptions(entry).parallelToolCalls;
+    if (parallel !== undefined && typeof parallel !== 'boolean') throw new Error(cooText(language).badParallelToolCalls);
     if (plainRemote(entry.baseUrl)) throw new Error(cooText(language).httpRemote);
   },
   accepts: (entry, _spec, mime) => takes(entry, mime),
@@ -184,12 +227,20 @@ export const COO = {
     const effort = (model: string) => (located ? effortOf(located.vendor, located.site, model) : undefined);
     const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
     const catalog = new ModelCatalog(() => ({ baseUrl: entry.baseUrl, headers }));
+    if (protocol !== 'chat' && pastReasoningOf(current()) === 'enhanced')
+      host.log.warn('pastReasoning enhanced applies to the chat protocol only; this endpoint keeps every past reasoning item');
     return {
       listModels: async () => withStated(await catalog.list()),
       contextWindow: (model) => stated(model) ?? catalog.contextWindow(model),
       compatibilityKey,
       ...withFallback(protocol === 'chat'
-        ? new VendorChat({ baseUrl: entry.baseUrl, apiKey, media, keepThinking: host.keepThinking, log: host.log, effort, syntheticReasoning: vendor?.syntheticReasoning })
+        ? new VendorChat({
+          baseUrl: entry.baseUrl, apiKey, media, keepThinking: host.keepThinking, log: host.log, effort,
+          syntheticReasoning: vendor?.syntheticReasoning,
+          pastReasoning: () => pastReasoningOf(current()),
+          turnWindow: () => turnWindowOf(current()),
+          parallelToolCalls: () => parallelToolCallsOf(current()),
+        })
         : new VendorResponses({
           baseUrl: entry.baseUrl,
           apiKey,

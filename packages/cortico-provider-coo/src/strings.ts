@@ -9,7 +9,7 @@ import { cooText as ptBR } from './strings.pt-BR.ts';
 import { cooText as it } from './strings.it.ts';
 import { cooText as ru } from './strings.ru.ts';
 
-/** What the console shows of this provider: its description, the thinking levels, the protocol setting and its error. */
+/** What the console shows of this provider: its description, the thinking levels, the protocol and past reasoning settings, and their errors. */
 const zh = {
   /** `names`: the services' names in the console's language. */
   description: (names: readonly string[]) => `一个模块接 ${names.join('、')};按接口地址识别是哪一家、走哪种协议。思考可调节四档。`,
@@ -17,6 +17,14 @@ const zh = {
   protocol: '协议',
   protocolHint: '留空时,列出的服务用它自己的协议,其他地址用 responses。responses:POST <地址>/responses;chat:POST <地址>/chat/completions;anthropic:Messages API,地址填写 /v1 之前的部分;gemini:Gemini API,地址填写 /models 之前的部分。',
   badProtocol: (protocols: string) => `协议只能是 ${protocols}`,
+  pastReasoning: '过往推理',
+  pastReasoningHint: '留空时跟随 Core 的 keepPastThinking。off:不回传过往推理;keep:全部回传;enhanced:只回传当前回合的推理,回合内再只留最近约两个窗口的步数。只对 chat 协议生效。',
+  badPastReasoning: (modes: string) => `过往推理只能是 ${modes}`,
+  turnWindow: '推理窗口',
+  turnWindowHint: 'enhanced 在回合内保留的步数窗口,默认 8。步数是估算:一条带工具调用的模型响应算一步,工具回执不单独计数。',
+  parallelToolCalls: '并行工具调用',
+  parallelToolCallsHint: '打开后请求带上 parallel_tool_calls,模型可以在一次响应里给出多个互不依赖的工具调用;服务不支持这个字段时忽略它。',
+  badParallelToolCalls: 'parallelToolCalls 只能是 true 或 false。',
   httpRemote: "远程地址只能用 https:http 不加密，API Key 和对话会明文传输。本机和局域网的地址可以用 http。",
   chatgpt: {
     /** The sign-in section's title in the endpoint editor. */
@@ -37,6 +45,14 @@ export const en: typeof zh = {
   protocol: 'Protocol',
   protocolHint: 'Unset: a listed service uses its own protocol, any other URL uses responses. responses: POST <URL>/responses; chat: POST <URL>/chat/completions; anthropic: the Messages API, with the URL before /v1; gemini: the Gemini API, with the URL before /models.',
   badProtocol: (protocols: string) => `The protocol must be one of ${protocols}`,
+  pastReasoning: 'Past reasoning',
+  pastReasoningHint: "Unset follows Core's keepPastThinking. off: no past reasoning is replayed; keep: all of it; enhanced: the current turn only, and within it only the most recent two windows of steps. Chat protocol only.",
+  badPastReasoning: (modes: string) => `Past reasoning must be one of ${modes}`,
+  turnWindow: 'Reasoning window',
+  turnWindowHint: 'Steps of reasoning enhanced keeps within a turn; 8 by default. Steps are approximate: one model response with tool calls is one step, and tool results are not counted.',
+  parallelToolCalls: 'Parallel tool calls',
+  parallelToolCallsHint: 'Sends parallel_tool_calls, so the model may give several independent tool calls in one response; a service that does not support the field ignores it.',
+  badParallelToolCalls: 'parallelToolCalls is either true or false.',
   httpRemote: "A remote address must use https: http is not encrypted, so the API Key and the conversation would travel in plain text. Addresses on this computer or the local network may use http.",
   chatgpt: {
     panel: 'ChatGPT account',

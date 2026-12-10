@@ -7,12 +7,14 @@ import { dryMountProvider } from 'cortico/extensions/dry-mount.ts';
 import { priceUsage, unknownMeters } from 'cortico/core/generation.ts';
 import { snapshotPrice } from 'cortico/providers/pricebook.ts';
 import { nullLogger } from 'cortico/core/util.ts';
+import { LANGUAGES } from 'cortico/core/language.ts';
 import type { LLMProviderEntry } from 'cortico/core/types.ts';
 import type { Request } from 'cortico/protocol/open-responses/index.ts';
-import { functionCall, functionResult, message } from 'cortico/protocol/open-responses/context.ts';
+import { functionCall, functionResult, message, record, type ContextMeta, type ContextRecord } from 'cortico/protocol/open-responses/context.ts';
 import { RESERVED_FRAME_NAMES } from 'cortico/core/loop.ts';
 import { blobLine } from 'cortico/core/blobs.ts';
-import COO, { OFF_PEAK, VENDORS, VENDOR_ICONS, protocolOf, vendorEntry, vendorOf } from '../src/index.ts';
+import COO, { OFF_PEAK, VENDORS, VENDOR_ICONS, parallelToolCallsOf, pastReasoningOf, protocolOf, turnWindowOf, vendorEntry, vendorOf } from '../src/index.ts';
+import { DEFAULT_TURN_WINDOW, PAST_REASONING_MODES } from '../src/reasoning.ts';
 import { PROTOCOLS, endpointName, locate, regionsOf, siteOf } from '../src/vendors.ts';
 import { connectVendor, type WebUiCall } from '../src/connect.ts';
 
@@ -531,5 +533,179 @@ describe('audio on a Doubao endpoint', () => {
     expect(input[at].output.map((p: any) => p.type).filter((t: string) => t !== 'input_text')).toEqual(['input_audio', 'input_image']);
     expect(input[at].output).toContainEqual(audio('log:tool.mp3', 'audio/mpeg'));
     expect(input.slice(at + 1)).toEqual([]);
+  });
+});
+
+describe('past reasoning on a Chat endpoint', () => {
+  const reply = {
+    id: 'c1', model: 'deepseek-flash',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+
+  /** A real HTTP endpoint that records every Chat body and answers with a plain completion. */
+  async function chatStub(): Promise<{ url: string; bodies: Array<Record<string, unknown>> }> {
+    const bodies: Array<Record<string, unknown>> = [];
+    server = createServer(async (req, res) => {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      bodies.push(JSON.parse(raw) as Record<string, unknown>);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply));
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+    return { url: `http://127.0.0.1:${(server!.address() as { port: number }).port}`, bodies };
+  }
+
+  let serial = 0;
+  const thought = (text: string, context: ContextMeta = {}): ContextRecord => record({
+    type: 'reasoning', id: `rs_${++serial}`, summary: [], status: 'completed',
+    content: [{ type: 'reasoning_text', text }],
+  } as never, context);
+  /** One model response: its reasoning and the tool call it made, in the same response group. */
+  const response = (reasoning: string, callId: string, name = 'look'): ContextRecord[] => {
+    const responseId = `r${++serial}`;
+    return [thought(reasoning, { responseId }), functionCall(callId, name, '{}', { responseId })];
+  };
+  const oneStep = (n: number): ContextRecord[] => [...response(`想 ${n}`, `w${n}`), functionResult(`w${n}`, 'ok')];
+
+  const send = async (
+    url: string, bodies: Array<Record<string, unknown>>, context: ContextRecord[],
+    options: Record<string, unknown>, keepThinking = true,
+  ): Promise<Record<string, unknown>> => {
+    const instance = COO.create('local', entry({ baseUrl: url, options: { protocol: 'chat', ...options } }), { ...host(), keepThinking: () => keepThinking } as never);
+    await instance.client.respond({ model: 'deepseek-flash', input: context.map((r) => r.item), reasoning: { effort: 'high' } } as unknown as Request, { context });
+    return bodies.at(-1)!;
+  };
+  const chatReasonings = (body: Record<string, unknown>): Array<string | undefined> =>
+    (body.messages as Array<Record<string, unknown>>).filter((m) => m.role === 'assistant').map((m) => m.reasoning_content as string | undefined);
+
+  const crossTurn = (): ContextRecord[] => [
+    message('user', '第一轮'),
+    ...response('旧一想', 'c1'), functionResult('c1', '桌面'),
+    ...response('旧二想', 'c2'), functionResult('c2', '好'),
+    ...response('收尾想', 'end1', 'end_turn'), functionResult('end1', '[turn ended]'),
+    message('user', '第二轮'),
+    ...response('新想', 'c3'), functionResult('c3', '好'),
+  ];
+
+  it('drops the reasoning before the current turn and keeps the tool pairs', async () => {
+    const { url, bodies } = await chatStub();
+    const body = await send(url, bodies, crossTurn(), { pastReasoning: 'enhanced' });
+    const messages = body.messages as Array<Record<string, unknown>>;
+    const assistants = messages.filter((m) => m.role === 'assistant');
+    expect(assistants.map((m) => m.reasoning_content)).toEqual([undefined, undefined, undefined, '新想']);
+    expect(assistants[0]?.content).toBe('');
+    expect(assistants[0]?.tool_calls).toEqual([{ id: 'c1', type: 'function', function: { name: 'look', arguments: '{}' } }]);
+    const receipts = messages.filter((m) => m.role === 'tool');
+    const calls = assistants.flatMap((m) => (m.tool_calls as Array<{ id: string }> | undefined) ?? []);
+    expect(receipts.map((m) => m.tool_call_id)).toEqual(calls.map((c) => c.id));
+    expect(receipts[0]?.content).toBe('桌面');
+  });
+
+  it('keeps the body byte-identical when no mode is set, and leaves the old keepThinking branch alone', async () => {
+    const { url, bodies } = await chatStub();
+    const untouched = await send(url, bodies, crossTurn(), {});
+    const keep = await send(url, bodies, crossTurn(), { pastReasoning: 'keep' });
+    expect(JSON.stringify(untouched)).toBe(JSON.stringify(keep));
+
+    // with keepThinking false the default still drops everything before the newest user message,
+    // including the reasoning of an earlier step in the same turn
+    const midTurn = [
+      message('user', '第一轮'),
+      ...response('旧想', 'c1'), functionResult('c1', '好'),
+      ...response('收尾想', 'end1', 'end_turn'), functionResult('end1', '[turn ended]'),
+      message('user', '第二轮'),
+      ...response('本轮一想', 'c2'), functionResult('c2', '好'),
+      message('user', '[system] 3 new events, 12:00.'),
+      ...response('本轮二想', 'c3'), functionResult('c3', '好'),
+    ];
+    expect(chatReasonings(await send(url, bodies, midTurn, {}, false))).toEqual([undefined, undefined, undefined, '本轮二想']);
+    expect(chatReasonings(await send(url, bodies, midTurn, { pastReasoning: 'enhanced' }))).toEqual([undefined, undefined, '本轮一想', '本轮二想']);
+  });
+
+  it('lets Core\'s switch win: with keepThinking false an endpoint mode replays nothing', async () => {
+    const { url, bodies } = await chatStub();
+    expect(chatReasonings(await send(url, bodies, crossTurn(), { pastReasoning: 'enhanced' }, false)).filter(Boolean)).toEqual([]);
+    expect(chatReasonings(await send(url, bodies, crossTurn(), { pastReasoning: 'keep' }, false)).filter(Boolean)).toEqual([]);
+  });
+
+  it('keeps the reasoning of the head message', async () => {    const { url, bodies } = await chatStub();
+    const context = [
+      record({ type: 'reasoning', id: 'rs_head', summary: [], status: 'completed', content: [{ type: 'reasoning_text', text: '风格锚' }] } as never, { head: true, responseId: 'h' }),
+      functionCall('h1', 'style', '{}', { head: true, responseId: 'h' }),
+      functionResult('h1', 'ok'),
+      message('user', '第一轮'), ...oneStep(1),
+      ...response('收尾想', 'end1', 'end_turn'), functionResult('end1', '[turn ended]'),
+      message('user', '第二轮'), ...oneStep(2),
+    ];
+    const body = await send(url, bodies, context, { pastReasoning: 'enhanced' });
+    expect(chatReasonings(body)).toEqual(['风格锚', undefined, undefined, '想 2']);
+  });
+
+  it('keeps about the last two windows of steps and moves the boundary only at a multiple of the width', async () => {
+    const { url, bodies } = await chatStub();
+    const oneTurn = (count: number): ContextRecord[] => {
+      const records: ContextRecord[] = [message('user', '一个回合')];
+      for (let n = 1; n <= count; n++) records.push(...oneStep(n));
+      return records;
+    };
+    const reasoningsAt = async (count: number, turnWindow?: number): Promise<Array<string | undefined>> =>
+      chatReasonings(await send(url, bodies, oneTurn(count), { pastReasoning: 'enhanced', ...(turnWindow === undefined ? {} : { turnWindow }) }));
+
+    const kept = await reasoningsAt(20);
+    expect(kept.slice(0, DEFAULT_TURN_WINDOW - 1).every((reasoning) => reasoning === undefined)).toBe(true);
+    expect(kept.slice(DEFAULT_TURN_WINDOW - 1)).toEqual(
+      Array.from({ length: 20 - DEFAULT_TURN_WINDOW + 1 }, (_, k) => `想 ${k + DEFAULT_TURN_WINDOW}`),
+    );
+    expect(kept.filter(Boolean).length).toBeGreaterThan(DEFAULT_TURN_WINDOW);
+    expect(kept.filter(Boolean).length).toBeLessThanOrEqual(2 * DEFAULT_TURN_WINDOW);
+
+    const narrow = await reasoningsAt(20, 4);
+    expect(narrow.slice(0, 15).every((reasoning) => reasoning === undefined)).toBe(true);
+    expect(narrow.slice(15)).toEqual(['想 16', '想 17', '想 18', '想 19', '想 20']);
+
+    expect((await reasoningsAt(15)).every((reasoning) => reasoning !== undefined)).toBe(true);
+    const atSixteen = await reasoningsAt(16);
+    expect(atSixteen[0]).toBeUndefined();
+    expect(atSixteen[DEFAULT_TURN_WINDOW - 1]).toBe(`想 ${DEFAULT_TURN_WINDOW}`);
+    expect((await reasoningsAt(17)).slice(0, 16)).toEqual(atSixteen);
+  });
+});
+
+describe('the pastReasoning setting', () => {
+  it('is offered in the protocol block, validated and normalized', () => {
+    const group = COO.config('x', entry(), 'zh')[0]!;
+    const property = group.schema.properties!['providers.x.options.pastReasoning'];
+    expect(property).toMatchObject({ type: 'string', enum: ['', ...PAST_REASONING_MODES] });
+    expect(property.title).toBe('过往推理');
+    expect(() => COO.validateEntry!(entry({ options: { pastReasoning: 'Enhanced' } }), 'en')).toThrow('off / keep / enhanced');
+    expect(COO.normalize!(entry({ options: { pastReasoning: '', protocol: '' } })).options).toEqual({});
+    expect(pastReasoningOf(entry({ options: { pastReasoning: 'enhanced' } }))).toBe('enhanced');
+    expect(pastReasoningOf(entry({ options: { pastReasoning: 'nope' } }))).toBeUndefined();
+    expect(turnWindowOf(entry({ options: { turnWindow: 4 } }))).toBe(4);
+    expect(turnWindowOf(entry())).toBe(DEFAULT_TURN_WINDOW);
+  });
+
+  it('offers parallel tool calls, a boolean that is only sent when true', async () => {
+    const group = COO.config('x', entry(), 'zh')[0]!;
+    const property = group.schema.properties!['providers.x.options.parallelToolCalls'];
+    expect(property).toMatchObject({ type: 'boolean' });
+    expect(parallelToolCallsOf(entry({ options: { parallelToolCalls: true } }))).toBe(true);
+    expect(parallelToolCallsOf(entry())).toBe(false);
+    expect(() => COO.validateEntry!(entry({ options: { parallelToolCalls: 'yes' } as never }), 'en')).toThrow();
+    for (const language of LANGUAGES) {
+      const p = COO.config('x', entry(), language)[0]!.schema.properties!['providers.x.options.parallelToolCalls'];
+      expect(p.title, language).toBeTruthy();
+      expect(p.description, language).toBeTruthy();
+    }
+  });
+
+  it('has a title and a description in every language', () => {
+    for (const language of LANGUAGES) {
+      const group = COO.config('x', entry(), language)[0]!;
+      const property = group.schema.properties!['providers.x.options.pastReasoning'];
+      expect(property.title, language).toBeTruthy();
+      expect(property.description, language).toBeTruthy();
+    }
   });
 });
