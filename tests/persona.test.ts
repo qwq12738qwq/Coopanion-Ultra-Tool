@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import type { ToolDef } from 'cortico/core/types.ts';
 import { CORMINI_CONTEXT_DEFAULTS, Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import { gitInstalled } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
-import { ARCHIVE_DIR, AUTHOR_COO, PARTNER_DIR, PARTNER_FILE, PARTNER_NOTE, SNAPSHOT_TAG, arrangePartner, coopanionPersona, deliveryLine } from '../core/persona.ts';
+import { ARCHIVE_DIR, AUTHOR_COO, PARTNER_DIR, PARTNER_FILE, PARTNER_NOTE, SNAPSHOT_TAG, arrangePartner, coopanionPersona, deliveryLine, lastUserInstruction } from '../core/persona.ts';
 
 const CoopanionPersona = coopanionPersona(Cormini);
 const ctx = { role: 'main', log: { emit: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {} } } as never;
@@ -263,5 +263,56 @@ describe('handoffs after the first', () => {
     p.onDelivery({ events: [] });
     for (let k = 0; k < 4; k++) p.onBatchEnd();
     expect(asked).toBe(1);
+  });
+});
+
+describe('handoff 后注入用户最后一句要求', () => {
+  const frameOut = (text: string) => ({ item: { type: 'function_call_output', call_id: 'evf_1', output: text }, context: { ts: '2026-12-10T18:03:00+08:00' } }) as never;
+  const userMsg = (text: string) => ({ item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }, context: { ts: '2026-12-10T18:04:00+08:00' } }) as never;
+
+  function attachFake(p: ReturnType<typeof persona>['p'], injected: string[]): void {
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: null, estTokens: 0, hardTokens: null, openingTokens: 0 }),
+      injectInternal: (text: string) => { injected.push(text); },
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => true,
+      log: { warn: () => {}, error: () => {} },
+    } as never);
+  }
+
+  it('从帧回执里取最后一条 [typed] 行', () => {
+    const snapshot = [frameOut('[17:57] [typed] qwq: first\n[18:03] [typed] qwq: second')];
+    expect(lastUserInstruction(snapshot as never)).toBe('qwq: second');
+  });
+
+  it('纯内部文本的 user 消息不算要求', () => {
+    const snapshot = [userMsg('[system] The app restarted; the session carries on.\n[system] 2 new events, 2026-12-10 Thu 19:46.')];
+    expect(lastUserInstruction(snapshot as never)).toBeNull();
+  });
+
+  it('user 消息正文算要求，且按快照顺序取最后一次', () => {
+    const snapshot = [
+      frameOut('[17:57] [typed] qwq: earlier'),
+      userMsg('[system] 1 new event, 2026-12-10 Thu 18:03.\n把超星改名做完'),
+      userMsg('[system] The app restarted; the session carries on.'),
+    ];
+    expect(lastUserInstruction(snapshot as never)).toBe('把超星改名做完');
+  });
+
+  it('onHandoff 把最后一句要求注入醒来批', async () => {
+    const { p } = persona();
+    const injected: string[] = [];
+    attachFake(p, injected);
+    await p.onHandoff([frameOut('[18:03] [typed] qwq:MCP工具的查兴网访问改为超星MCP工具')], { hardTokens: null });
+    expect(injected.some((t) => t.includes('MCP工具的查兴网访问改为超星MCP工具'))).toBe(true);
+  });
+
+  it('没有用户要求时不注入', async () => {
+    const { p } = persona();
+    const injected: string[] = [];
+    attachFake(p, injected);
+    await p.onHandoff([userMsg('[system] The app restarted; the session carries on.')], { hardTokens: null });
+    expect(injected.some((t) => t.includes('last request before the clear'))).toBe(false);
   });
 });

@@ -15,6 +15,9 @@
  * - The lines the Persona itself puts into the context (a session opening, new events, a World
  *   switched, context pressure, the handoff, the round cap, stalls) and its workspace listing are in
  *   English whatever the app language; Coo is told which language to talk in by the desktop-pet World.
+ * - After a handoff, the person's last request before the clear is injected again verbatim (`onHandoff`):
+ *   in the note it can land in the earlier, reference-only stretch while the latest stretch holds only
+ *   restart boilerplate, and Coo then ends the turn with the task unread.
  *
  * Cortico is staged at build time and the bots are not part of its module paths, so the base class is
  * passed in: the app loads it from the staged Cortico (`companion.ts`), the tests from vendor/cortico.
@@ -22,8 +25,10 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EventEnvelope, SessionOpeningReason, ToolDef, WorldLifecycleEvent } from 'cortico/core/types.ts';
+import type { ContextHandoffResult, EventEnvelope, SessionOpeningReason, ToolDef, WorldLifecycleEvent } from 'cortico/core/types.ts';
 import { readTextFile } from 'cortico/core/util.ts';
+import type { ContextRecord } from 'cortico/protocol/open-responses/context.ts';
+import { hasRole, textOf } from 'cortico/protocol/open-responses/context-helpers.ts';
 import type { Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import type { GitAuthor, WorkspaceGit } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
 
@@ -158,6 +163,31 @@ export function deliveryLine(events: readonly EventEnvelope[]): string {
   return `[system] ${events.length} new event${events.length === 1 ? '' : 's'}, ${when}.`;
 }
 
+/**
+ * 清空前用户最后一句输入的原文:外来帧回执里 `[typed]` 行的正文,或 user 消息去掉 `[system]` 行后的
+ * 正文(纯内部文本的 user 消息在清空前只剩系统行,不算)。按快照顺序取最后一次出现。
+ */
+export function lastUserInstruction(snapshot: readonly ContextRecord[]): string | null {
+  let found: string | null = null;
+  for (const m of snapshot) {
+    const text = textOf(m);
+    if (!text) continue;
+    if (m.item.type === 'function_call_output') {
+      for (const line of text.split('\n')) {
+        const at = line.indexOf('[typed]');
+        if (at >= 0) {
+          const body = line.slice(at + '[typed]'.length).trim();
+          if (body) found = body;
+        }
+      }
+    } else if (hasRole(m, 'user')) {
+      const body = text.split('\n').filter((l) => !l.startsWith('[system]')).join('\n').trim();
+      if (body) found = body;
+    }
+  }
+  return found;
+}
+
 /** Coo's Persona class on `Base`, Cormini as the staged Cortico has it. */
 export function coopanionPersona(Base: typeof Cormini) {
   return class CoopanionPersona extends Base {
@@ -276,6 +306,23 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       if (count < 2) return null;
       const span = quietMs >= 60_000 ? `about ${Math.round(quietMs / 60_000)} min` : `about ${Math.round(quietMs / 1000)} s`;
       return `[system] You got stuck ${count} times and could not speak for ${span}; it was not your choice. You can speak again now.`;
+    }
+
+    /**
+     * 交接后把用户清空前最后一句要求原文单独注入醒来批:笔记的最近段/更早段按越限批次切分,
+     * 要求落在更早段时只作参考,当前段可能只剩重启样板,模型便把任务当成已结束直接停下。
+     */
+    override async onHandoff(snapshot: ContextRecord[], ctx: { hardTokens: number | null }): Promise<ContextHandoffResult> {
+      const result = await super.onHandoff(snapshot, ctx);
+      const last = lastUserInstruction(snapshot);
+      if (last) {
+        this.core?.injectInternal(
+          `[system] The person's last request before the clear, verbatim:\n${last.length > 2000 ? `${last.slice(0, 2000)}…` : last}\n`
+          + 'If it is not finished yet, carry it on now; if it is already done, say so in one line and stop.',
+          'handoff',
+        );
+      }
+      return result;
     }
 
     protected override handoffNoteLines(): string[] {
