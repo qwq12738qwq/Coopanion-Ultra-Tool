@@ -31,6 +31,11 @@ export default {
   'status.thinking': 'Pensando',
   'status.seconds': '{seconds} s',
 
+  // MCP call entries
+  'mcp.calling': 'Chamando',
+  'mcp.done': 'Chamada concluída',
+  'mcp.failed': 'Chamada falhou',
+
   // the menu and the hover buttons
   'roam.off': 'Sem se mexer',
   'roam.calm': 'De vez em quando',

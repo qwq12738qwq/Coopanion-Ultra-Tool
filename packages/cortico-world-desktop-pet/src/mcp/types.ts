@@ -120,3 +120,18 @@ export type McpResult = { ok: true; service: McpServiceState } | { ok: false; re
 
 /** 一次调用的回执；与 World 的工具结果同形。 */
 export type McpCallOutcome = ToolOutcome;
+
+/**
+ * 一次服务调用的生命周期帧：开始一帧，结束一帧（`done` 或 `fail`）。
+ * `args` 与结果文本是一期之外的扩展位，此帧不携带。
+ */
+export type McpCallFrame = {
+  t: 'mcp-call';
+  /** 本次调用的序号，注册表内单调递增；并发调用靠它配对开始与结束。 */
+  seq: number;
+  state: 'start' | 'done' | 'fail';
+  /** 服务 id（注册表里的那条记录），不从工具名的前缀反推。 */
+  service: string;
+  /** 服务端的工具名。 */
+  tool: string;
+};

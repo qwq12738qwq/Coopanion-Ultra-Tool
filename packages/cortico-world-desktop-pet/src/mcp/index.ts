@@ -27,6 +27,6 @@ export {
   secretKey, serviceDir, writePetFile, writePetRecord, writeRecords,
 } from './store.ts';
 export type {
-  McpAnnotations, McpCallOutcome, McpCallResult, McpContentItem, McpFailure, McpFailureStep, McpOwner, McpResult,
+  McpAnnotations, McpCallFrame, McpCallOutcome, McpCallResult, McpContentItem, McpFailure, McpFailureStep, McpOwner, McpResult,
   McpServiceRecord, McpServiceState, McpToolInfo, McpToolView, McpTransport, PluginState,
 } from './types.ts';

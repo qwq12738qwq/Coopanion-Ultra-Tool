@@ -36,6 +36,11 @@ export default {
   'status.thinking': 'Thinking',
   'status.seconds': '{seconds} s',
 
+  // MCP call entries
+  'mcp.calling': 'Calling',
+  'mcp.done': 'Call complete',
+  'mcp.failed': 'Call failed',
+
   // the menu and the hover buttons
   'roam.off': 'Stay put',
   'roam.calm': 'Now and then',

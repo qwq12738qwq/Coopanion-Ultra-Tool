@@ -2466,6 +2466,8 @@ export class DesktopPetWorld implements World {
         startTimeoutMs: MCP_START_TIMEOUT_MS,
         // the registry's table is what `tools()` reads, so every change of it is a change of the World's tools
         onChange: () => this.reloadTools(),
+        // 服务调用的生命周期帧走独立通道发给桌宠页；页没连上时 `sendPet` 只回 false，不影响调用
+        onCall: (frame) => { this.server.sendPet(frame); },
       });
       await this.mcp.start();
     } catch (err) {

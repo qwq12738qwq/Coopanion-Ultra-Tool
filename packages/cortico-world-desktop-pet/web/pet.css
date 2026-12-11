@@ -158,6 +158,25 @@ body.desk .floor{display:none}
 @keyframes status-alarm{10%,30%{transform:rotate(-10deg)} 20%,40%{transform:rotate(10deg)} 50%,100%{transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* MCP 调用生命周期：窗口右侧中部的紧凑条目，没有调用时整块不存在；只淡入淡出，不接指针事件 */
+.mcp-panel{
+  position:fixed; right:12px; top:50%; transform:translateY(-50%); z-index:3;
+  display:flex; flex-direction:column; gap:6px; width:min(230px, 46vw); pointer-events:none;
+}
+.mcp-panel[hidden]{display:none}
+.mcp-chip{
+  display:flex; align-items:baseline; gap:8px; padding:5px 10px; border-radius:11px; overflow:hidden;
+  background:var(--surface); border:1.5px solid var(--line); color:var(--text); box-shadow:0 1px 3px var(--shadow);
+  font-size:calc(12.5px * var(--bubble-font, 1)); line-height:1.4; opacity:var(--bubble-alpha);
+  animation:mcp-in .18s ease-out; transition:opacity .18s ease;
+}
+.mcp-chip.fading{opacity:0}
+.mcp-chip-name{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.mcp-chip-state{flex:none; color:var(--muted)}
+.mcp-chip.fail .mcp-chip-state{color:var(--anger)}
+@keyframes mcp-in{from{opacity:0}}
+:where(:root[data-motion="low"]) {.mcp-chip{animation:none; transition:none}}
+
 /* bubbles; the min-width keeps an empty one (its line not typed yet) wide enough for the tail to sit on its bottom edge.
    --bubble-size scales the frame (widths, padding, corners, tail) and --bubble-font the text and the icons on its lines, both
    factors set by pet-app.js from the bubbleSize and fontSize settings and unset at 1; the border keeps its line. */

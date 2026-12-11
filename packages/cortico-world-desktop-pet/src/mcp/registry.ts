@@ -15,7 +15,7 @@ import {
   absolutizeArgs, isServiceId, readPetRecord, readRecords, removePetDir, secretKey as secretName, serviceDir, writePetFile,
   writePetRecord, writeRecords,
 } from './store.ts';
-import type { McpResult, McpServiceRecord, McpServiceState, McpToolInfo, McpToolView, PluginState } from './types.ts';
+import type { McpCallFrame, McpResult, McpServiceRecord, McpServiceState, McpToolInfo, McpToolView, PluginState } from './types.ts';
 
 export interface McpRegistryOptions {
   /** The MCP directory, already resolved by the embedding app. */
@@ -33,6 +33,11 @@ export interface McpRegistryOptions {
   startTimeoutMs?: number;
   /** Restart delays after a crash; only tests pass one. */
   restartDelays?: readonly number[];
+  /**
+   * 每次服务调用的生命周期帧（开始、结束各一）。帧的发送失败不影响调用本身：这里吞掉它的异常，
+   * 调用结果与异常原样透传；没有这个回调就不发帧。
+   */
+  onCall?: (frame: McpCallFrame) => void;
 }
 
 /** One service and the tools it contributed to the last build. */
@@ -48,6 +53,8 @@ export class McpRegistry {
   private startPromise: Promise<void> | null = null;
   /** Set by `stop()`: the owner is discarding the registry, so its later rebuilds are not a change of the World's tools. */
   private stopping = false;
+  /** 服务调用的单调序号；只有 `call()` 自增，管理操作不占号。 */
+  private callSeq = 0;
 
   constructor(private readonly opts: McpRegistryOptions) {}
 
@@ -216,11 +223,34 @@ export class McpRegistry {
     return { ok: true, service: { ...state, status: 'stopped', tools: [] } };
   }
 
-  /** Calls one tool on one service; never throws. */
+  /**
+   * Calls one tool on one service; never throws. This is the one exit every service call passes
+   * through — the World tools built by `adapter`, `mcp_call` and the panel's manual call all land
+   * here — so each call is framed with a start frame and a done/fail frame around it.
+   */
   async call(id: string, tool: string, args: unknown, ctx: ToolCallContext): Promise<ToolOutcome> {
-    const entry = this.entries.get(id);
-    if (!entry) return { text: `There is no MCP service with id ${id}.`, failed: true };
-    return entry.service.call(tool, args, { signal: ctx.signal });
+    const seq = ++this.callSeq;
+    this.emitCall({ t: 'mcp-call', seq, state: 'start', service: id, tool });
+    try {
+      const entry = this.entries.get(id);
+      const outcome: ToolOutcome = !entry
+        ? { text: `There is no MCP service with id ${id}.`, failed: true }
+        : await entry.service.call(tool, args, { signal: ctx.signal });
+      this.emitCall({ t: 'mcp-call', seq, state: outcome.failed ? 'fail' : 'done', service: id, tool });
+      return outcome;
+    } catch (err) {
+      this.emitCall({ t: 'mcp-call', seq, state: 'fail', service: id, tool });
+      throw err;
+    }
+  }
+
+  /** 发一帧调用生命周期；发送方的失败不改变调用本身。 */
+  private emitCall(frame: McpCallFrame): void {
+    try {
+      this.opts.onCall?.(frame);
+    } catch {
+      // 帧发不出去只丢这一帧
+    }
   }
 
   /** The value key of a declared secret, `mcp.<id>.<NAME>`; the value itself is kept by the World. */

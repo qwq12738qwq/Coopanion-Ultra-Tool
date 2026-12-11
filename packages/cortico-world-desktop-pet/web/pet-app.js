@@ -34,7 +34,7 @@ const windowKey = host ? new URLSearchParams(location.hash.slice(1)).get('key') 
 document.body.classList.add(host ? 'desk' : 'tab');
 
 const stage = $('#stage');
-const bubble = $('#bubble'), menu = $('#menu');
+const bubble = $('#bubble'), menu = $('#menu'), mcpPanel = $('#mcpPanel');
 const tools = $('#tools'), wheel = $('#wheel');
 // Coo's drawing classes for the look wheel's pictures; the bubbles and buttons take their colours from Coo's palette
 // another pack's body sets the theme color instead (accentStyle, after skinStyle so it wins)
@@ -496,6 +496,7 @@ async function switchLanguage(code) {
   document.title = t('pet.title');
   host?.setLanguage?.(code);
   if (!menu.hidden && !menu.querySelector('.m-rail.confirm')) renderMenuRail();
+  for (const entry of mcpCalls.values()) paintMcpCall(entry);
   refreshButtons();
 }
 
@@ -524,6 +525,7 @@ function onOrder(m) {
     case 'said': if (prefs.saidBubbles) addLine('chat', typeof m.text === 'string' ? m.text : '', false, { images: Number(m.images) || 0, cursor: m.cursor ?? null }); break;
     case 'said-withdrawn': withdrawLine(m.cursor); break;
     case 'status': setStatus(m.status); break;
+    case 'mcp-call': onMcpCall(m); break;
     case 'dialog': queue.push({ kind: 'dialog', id: m.id, d: m }); holdRoam(20); break;
     case 'dialog-update': updateDialog(m); break;
     case 'dialog-close': endDialog(m.id); break;
@@ -1733,6 +1735,61 @@ function stepStatus() {
     }
   }
 }
+
+/* ---------- MCP 服务调用的生命周期条目：开始常驻，结束状态留 4 秒，最多 3 条 ---------- */
+const MCP_MAX = 3, MCP_DONE_MS = 4000, MCP_FADE_MS = 180;
+/** seq → 条目；结束帧重置 4 秒计时，到期淡出移除，被上限淘汰时立即移除。 */
+const mcpCalls = new Map();
+function onMcpCall(m) {
+  if (!Number.isFinite(m.seq) || (m.state !== 'start' && m.state !== 'done' && m.state !== 'fail')) return;
+  let entry = mcpCalls.get(m.seq);
+  if (!entry) {
+    const el = document.createElement('div');
+    el.className = 'mcp-chip';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'mcp-chip-name';
+    const stateEl = document.createElement('span');
+    stateEl.className = 'mcp-chip-state';
+    el.append(nameEl, stateEl);
+    entry = { seq: m.seq, service: '', tool: '', state: 'start', el, nameEl, stateEl, timer: null, fadeTimer: null };
+    mcpCalls.set(m.seq, entry);
+    mcpPanel.append(el);
+  }
+  if (typeof m.service === 'string' && m.service) entry.service = m.service;
+  if (typeof m.tool === 'string' && m.tool) entry.tool = m.tool;
+  entry.state = m.state;
+  if (entry.fadeTimer) { clearTimeout(entry.fadeTimer); entry.fadeTimer = null; entry.el.classList.remove('fading'); }
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  if (m.state !== 'start') entry.timer = setTimeout(() => dropMcpCall(entry, true), MCP_DONE_MS);
+  paintMcpCall(entry);
+  trimMcpCalls();
+  syncMcpPanel();
+}
+function paintMcpCall(entry) {
+  entry.el.classList.toggle('fail', entry.state === 'fail');
+  entry.nameEl.textContent = `${entry.service} · ${entry.tool}`;
+  entry.stateEl.textContent = t(entry.state === 'start' ? 'mcp.calling' : entry.state === 'done' ? 'mcp.done' : 'mcp.failed');
+}
+function dropMcpCall(entry, fade) {
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  if (entry.fadeTimer) { clearTimeout(entry.fadeTimer); entry.fadeTimer = null; }
+  if (fade) {
+    entry.el.classList.add('fading');
+    entry.fadeTimer = setTimeout(() => { mcpCalls.delete(entry.seq); entry.el.remove(); syncMcpPanel(); }, MCP_FADE_MS);
+    return;
+  }
+  mcpCalls.delete(entry.seq);
+  entry.el.remove();
+  syncMcpPanel();
+}
+/** 超过上限时先淘汰最早结束的条目，再淘汰最早开始的条目。 */
+function trimMcpCalls() {
+  while (mcpCalls.size > MCP_MAX) {
+    const entries = [...mcpCalls.values()];
+    dropMcpCall(entries.find((e) => e.state !== 'start') ?? entries[0], false);
+  }
+}
+function syncMcpPanel() { mcpPanel.hidden = mcpCalls.size === 0; }
 
 /* ---------- microphone: open while `prefs.mic`, which the World turns on and off with a held talk key in hold mode ---------- */
 const { start: startMic, stop: stopMic } = createMic({ prefs, send, sendAudio: (data) => { if (ws && ws.readyState === 1) ws.send(data); } });

@@ -31,6 +31,11 @@ export default {
   'status.thinking': '생각 중',
   'status.seconds': '{seconds}초',
 
+  // MCP call entries
+  'mcp.calling': '호출 중',
+  'mcp.done': '호출 완료',
+  'mcp.failed': '호출 실패',
+
   // the menu and the hover buttons
   'roam.off': '제자리',
   'roam.calm': '가끔',

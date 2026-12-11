@@ -31,6 +31,11 @@ export default {
   'status.thinking': '思考中',
   'status.seconds': '{seconds} 秒',
 
+  // MCP call entries
+  'mcp.calling': '正在呼叫',
+  'mcp.done': '呼叫完成',
+  'mcp.failed': '呼叫失敗',
+
   // the menu and the hover buttons
   'roam.off': '不亂動',
   'roam.calm': '多待著',

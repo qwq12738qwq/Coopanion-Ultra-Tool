@@ -31,6 +31,11 @@ export default {
   'status.thinking': 'Думаю',
   'status.seconds': '{seconds} с',
 
+  // MCP call entries
+  'mcp.calling': 'Вызов выполняется',
+  'mcp.done': 'Вызов завершён',
+  'mcp.failed': 'Вызов не удался',
+
   // the menu and the hover buttons
   'roam.off': 'На месте',
   'roam.calm': 'Иногда',

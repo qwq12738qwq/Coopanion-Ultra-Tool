@@ -34,6 +34,11 @@ export default {
   'status.thinking': '思考中',
   'status.seconds': '{seconds} 秒',
 
+  // MCP 调用条目
+  'mcp.calling': '正在调用',
+  'mcp.done': '调用完成',
+  'mcp.failed': '调用失败',
+
   // 菜单与悬停按钮的说明
   'roam.off': '不乱动',
   'roam.calm': '多待着',

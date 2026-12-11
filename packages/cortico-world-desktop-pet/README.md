@@ -170,6 +170,11 @@ kit 的身体(`web/kit/body.js`)另收 `set({ thoughtShown })`,表示页面正�
 每个身体还收 `set({ status })`:状态气泡此刻的类别(上表的 `kind`,如 `read`、`type`),没有状态时为 null;kit 把它放进交给 `figure.draw` 的 `frame.status`,
 形象可以自己演出在忙什么。只给类别，不给文件名、打字内容这些细节。
 
+每次 MCP 服务调用在桌宠页右侧中部显示一条生命周期条目(「服务 · 工具」加状态词:正在调用、调用完成、调用失败),
+与状态气泡是两条独立通道。帧由注册表在调用开始与结束时各发一帧 `{ t: 'mcp-call', seq, state, service, tool }`:
+`seq` 单调递增,页面按它配对。页面最多同时显示 3 条,结束的条目停留 4 秒后淡出;没有调用时面板不出现,条目不接指针事件。
+`mcp_register`、`mcp_unregister`、`mcp_list` 不发帧。
+
 ### 动态效果
 
 界面动画分三档(`web/motion-level.js`):配置 `window.motion` 是 `system`(默认)、`low`、`medium` 或 `high`,`system` 在系统要求减少动态效果时为低，否则为高。它经 prefs 的 `motion` 推给桌宠页和装扮页，两页启动时把档位写在根元素的 `data-motion` 上，系统设置变化时跟着改;设置窗口读同一个配置(console/base/motion-choice.ts)。
