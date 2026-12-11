@@ -474,6 +474,13 @@ describe('小窗口会话层回执截断', () => {
     expect(out.blobs).toEqual([]);
   });
 
+  it('部署级阶段预算(128000)同样启用截断', async () => {
+    const { call } = receiptPersona(128_000);
+    const out = outcomeOf(await call('fake_write', { text: 'a'.repeat(9000) }));
+    expect(out.text).toContain('truncated 1000 of 9000 chars');
+    expect(out.text.length).toBeLessThan(9000);
+  });
+
   it('大窗口(260000)同等回执逐字节不变', async () => {
     const { call } = receiptPersona(260_000);
     const source = 'a'.repeat(9000);

@@ -199,8 +199,8 @@ const EXPRESSION_ONLY = new Set(['pet_act', 'pet_quiet']);
 const HANDOFF_KEEP = 3;
 /** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
 const REPORT_NUDGE_LIMIT = 2;
-/** 会话层回执截断只对不高于这个阶段预算(令牌)的窗口启用。 */
-const RECEIPT_TRUNCATE_MAX_TOKENS = 80_000;
+/** 会话层回执截断只对不高于这个阶段预算(令牌)的窗口启用;当前部署阶段预算为 128k,须在其内。 */
+const RECEIPT_TRUNCATE_MAX_TOKENS = 160_000;
 
 /**
  * 单条回执的字符上限:`clamp(floor(maxTokens × 3 × 0.75 / 16), 1500, 8000)`。×3 字符/令牌与
