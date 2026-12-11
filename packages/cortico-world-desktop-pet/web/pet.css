@@ -158,22 +158,28 @@ body.desk .floor{display:none}
 @keyframes status-alarm{10%,30%{transform:rotate(-10deg)} 20%,40%{transform:rotate(10deg)} 50%,100%{transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-/* MCP 调用生命周期：窗口右侧中部的紧凑条目，没有调用时整块不存在；只淡入淡出，不接指针事件 */
+/* MCP 调用生命周期：窗口右侧中部的紧凑条目，没有调用时整块不存在；只淡入淡出，不接指针事件。
+   条目的底色、边框与阴影与气泡同源（`--surface`、`2.5px solid var(--skin-ink)`、气泡的两层阴影），
+   在透明窗口上靠这条边框立住；fail 学 `.b-own.over` 用怒色边框，状态词本身仍用正文色。 */
 .mcp-panel{
   position:fixed; right:12px; top:50%; transform:translateY(-50%); z-index:3;
   display:flex; flex-direction:column; gap:6px; width:min(230px, 46vw); pointer-events:none;
 }
 .mcp-panel[hidden]{display:none}
 .mcp-chip{
-  display:flex; align-items:baseline; gap:8px; padding:5px 10px; border-radius:11px; overflow:hidden;
-  background:var(--surface); border:1.5px solid var(--line); color:var(--text); box-shadow:0 1px 3px var(--shadow);
+  display:flex; align-items:baseline; gap:6px;
+  padding:calc(6px * var(--bubble-size, 1)) calc(10px * var(--bubble-size, 1));
+  border-radius:calc(18px * var(--bubble-size, 1)); overflow:hidden;
+  background:var(--surface); color:var(--text);
+  border:2.5px solid var(--skin-ink); box-shadow:0 1px 3px var(--shadow), 0 8px 22px var(--shadow);
   font-size:calc(12.5px * var(--bubble-font, 1)); line-height:1.4; opacity:var(--bubble-alpha);
   animation:mcp-in .18s ease-out; transition:opacity .18s ease;
 }
+.mcp-chip.fail{border-color:var(--anger)}
 .mcp-chip.fading{opacity:0}
 .mcp-chip-name{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .mcp-chip-state{flex:none; color:var(--muted)}
-.mcp-chip.fail .mcp-chip-state{color:var(--anger)}
+.mcp-chip.fail .mcp-chip-state{color:var(--text); font-weight:600}
 @keyframes mcp-in{from{opacity:0}}
 :where(:root[data-motion="low"]) {.mcp-chip{animation:none; transition:none}}
 

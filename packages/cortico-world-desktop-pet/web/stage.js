@@ -99,6 +99,7 @@ export function accentColors(pack, skin) {
 /**
  * The style that colours the bot's bubbles for the body on the stage: its preset's `bubble` colours, else its pack's
  * (src/packs.ts); '' for a pack that names none. The person's own lines (`.heard`) keep the page's colours.
+ * MCP call entries (`.mcp-chip`) share the colours, so they read as the same family as the bubbles.
  */
 export function bubbleCss(pack, skin) {
   if (!pack) return '';
@@ -106,8 +107,8 @@ export function bubbleCss(pack, skin) {
   const b = preset?.bubble ?? pack.bubble;
   if (!b?.light || !b?.dark) return '';
   const vars = (c) => `--surface:${c.fill};--text:${c.text};--skin-ink:${c.line}`;
-  const sel = 'html:root .bubble:not(.heard)';
-  return `${sel}{${vars(b.light)}}@media (prefers-color-scheme: dark){html:root:not([data-theme="light"]) .bubble:not(.heard){${vars(b.dark)}}}html:root[data-theme="dark"] .bubble:not(.heard){${vars(b.dark)}}`;
+  const both = (root) => `${root} .bubble:not(.heard), ${root} .mcp-chip`;
+  return `${both('html:root')}{${vars(b.light)}}@media (prefers-color-scheme: dark){${both('html:root:not([data-theme="light"])')}{${vars(b.dark)}}}${both('html:root[data-theme="dark"]')}{${vars(b.dark)}}`;
 }
 
 /** Colors the light on `wall` (glowColor's answer). */
