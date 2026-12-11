@@ -50,7 +50,6 @@ const en: CoreText = {
     delete: 'Deleting', moveFile: 'Moving', save: 'Saving', screen: 'Looking at the screen', windows: 'Looking at the open windows', rightClick: 'Right-clicking', doubleClick: 'Double-clicking', click: 'Clicking',
     move: 'Moving the mouse', drag: 'Dragging', mouseDown: 'Pressing the mouse button', mouseUp: 'Releasing the mouse button', scroll: 'Scrolling', focus: 'Switching windows', type: 'Typing', key: 'Pressing', wait: 'Waiting',
     alarmSet: 'Setting an alarm', alarmList: 'Checking alarms', alarmCancel: 'Cancelling an alarm',
-    calling: (name: string) => `Calling ${name}`, called: (name: string) => `${name} finished`,
     /** The words being searched for. */
     quoted: (text: string) => `"${text}"`,
     minutesLater: (n: number) => `in ${n} min`,

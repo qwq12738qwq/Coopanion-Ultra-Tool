@@ -48,7 +48,6 @@ const ru: Translation<CoreText> = {
     delete: 'Удаляю', moveFile: 'Перемещаю', save: 'Сохраняю', screen: 'Смотрю на экран', windows: 'Смотрю открытые окна', rightClick: 'Щёлкаю правой кнопкой', doubleClick: 'Щёлкаю дважды', click: 'Щёлкаю',
     move: 'Двигаю мышь', drag: 'Перетаскиваю', mouseDown: 'Зажимаю кнопку мыши', mouseUp: 'Отпускаю кнопку мыши', scroll: 'Прокручиваю', focus: 'Переключаю окно', type: 'Печатаю', key: 'Нажимаю', wait: 'Жду',
     alarmSet: 'Ставлю будильник', alarmList: 'Смотрю будильники', alarmCancel: 'Отменяю будильник',
-    calling: (name: string) => `Вызов ${name}`, called: (name: string) => `${name} выполнен`,
     quoted: (text: string) => `«${text}»`,
     minutesLater: (n: number) => `через ${n} мин`,
   },

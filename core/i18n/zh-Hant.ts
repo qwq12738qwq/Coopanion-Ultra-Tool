@@ -42,7 +42,6 @@ const zhHant: Translation<CoreText> = {
     delete: '在刪除', moveFile: '在移動', save: '在儲存', screen: '在查看螢幕', windows: '在查看開啟的視窗', rightClick: '在按右鍵', doubleClick: '在點兩下', click: '在點選',
     move: '在移動滑鼠', drag: '在拖曳', mouseDown: '在按下滑鼠', mouseUp: '在放開滑鼠', scroll: '在捲動', focus: '在切換視窗', type: '在打字', key: '在按鍵', wait: '在等待',
     alarmSet: '在設定鬧鐘', alarmList: '在查看鬧鐘', alarmCancel: '在取消鬧鐘',
-    calling: (name: string) => `${name} 正在調用`, called: (name: string) => `${name} 調用完成`,
     quoted: (text: string) => `「${text}」`,
     minutesLater: (n: number) => `${n} 分鐘後`,
   },

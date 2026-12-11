@@ -42,7 +42,6 @@ const ptBR: Translation<CoreText> = {
     delete: 'Excluindo', moveFile: 'Movendo', save: 'Salvando', screen: 'Olhando a tela', windows: 'Olhando as janelas abertas', rightClick: 'Clicando com o botão direito', doubleClick: 'Clicando duas vezes', click: 'Clicando',
     move: 'Movendo o mouse', drag: 'Arrastando', mouseDown: 'Pressionando o botão do mouse', mouseUp: 'Soltando o botão do mouse', scroll: 'Rolando', focus: 'Trocando de janela', type: 'Digitando', key: 'Pressionando', wait: 'Esperando',
     alarmSet: 'Definindo um alarme', alarmList: 'Conferindo os alarmes', alarmCancel: 'Cancelando um alarme',
-    calling: (name: string) => `Chamando ${name}`, called: (name: string) => `${name} concluído`,
     quoted: (text: string) => `“${text}”`,
     minutesLater: (n: number) => `em ${n} min`,
   },

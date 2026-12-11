@@ -50,7 +50,6 @@ export default {
     delete: '在删除', moveFile: '在移动', save: '在保存', screen: '在查看屏幕', windows: '在查看打开的窗口', rightClick: '在右击', doubleClick: '在双击', click: '在点击',
     move: '在移动鼠标', drag: '在拖动', mouseDown: '在按下鼠标', mouseUp: '在松开鼠标', scroll: '在滚动', focus: '在切换窗口', type: '在打字', key: '在按键', wait: '在等待',
     alarmSet: '在设定闹钟', alarmList: '在查看闹钟', alarmCancel: '在取消闹钟',
-    calling: (name: string) => `${name} 正在调用`, called: (name: string) => `${name} 调用完成`,
     /** 在搜的关键词 */
     quoted: (text: string) => `「${text}」`,
     minutesLater: (n: number) => `${n} 分钟后`,

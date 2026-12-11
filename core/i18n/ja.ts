@@ -42,7 +42,6 @@ const ja: Translation<CoreText> = {
     delete: '削除中', moveFile: '移動中', save: '保存中', screen: '画面を確認中', windows: '開いているウィンドウを確認中', rightClick: '右クリック中', doubleClick: 'ダブルクリック中', click: 'クリック中',
     move: 'マウスを移動中', drag: 'ドラッグ中', mouseDown: 'マウスボタンを押下中', mouseUp: 'マウスボタンを解放中', scroll: 'スクロール中', focus: 'ウィンドウを切り替え中', type: '入力中', key: 'キー入力中', wait: '待機中',
     alarmSet: 'アラームを設定中', alarmList: 'アラームを確認中', alarmCancel: 'アラームを取り消し中',
-    calling: (name: string) => `${name} を呼び出し中`, called: (name: string) => `${name} の呼び出しが完了`,
     quoted: (text: string) => `「${text}」`,
     minutesLater: (n: number) => `${n} 分後`,
   },

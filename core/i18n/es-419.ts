@@ -42,7 +42,6 @@ const es419: Translation<CoreText> = {
     delete: 'Borrando', moveFile: 'Moviendo', save: 'Guardando', screen: 'Mirando la pantalla', windows: 'Mirando las ventanas abiertas', rightClick: 'Haciendo clic derecho', doubleClick: 'Haciendo doble clic', click: 'Haciendo clic',
     move: 'Moviendo el mouse', drag: 'Arrastrando', mouseDown: 'Presionando el botón del mouse', mouseUp: 'Soltando el botón del mouse', scroll: 'Desplazando', focus: 'Cambiando de ventana', type: 'Tecleando', key: 'Presionando', wait: 'Esperando',
     alarmSet: 'Poniendo una alarma', alarmList: 'Revisando las alarmas', alarmCancel: 'Cancelando una alarma',
-    calling: (name: string) => `Llamando a ${name}`, called: (name: string) => `${name} completado`,
     quoted: (text: string) => `“${text}”`,
     minutesLater: (n: number) => `en ${n} min`,
   },

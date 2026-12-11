@@ -42,7 +42,6 @@ const ko: Translation<CoreText> = {
     delete: '삭제 중', moveFile: '옮기는 중', save: '저장 중', screen: '화면 보는 중', windows: '열린 창 보는 중', rightClick: '오른쪽 클릭 중', doubleClick: '더블클릭 중', click: '클릭 중',
     move: '마우스 옮기는 중', drag: '드래그 중', mouseDown: '마우스 버튼 누르는 중', mouseUp: '마우스 버튼 떼는 중', scroll: '스크롤 중', focus: '창 전환 중', type: '입력 중', key: '키 누르는 중', wait: '기다리는 중',
     alarmSet: '알람 맞추는 중', alarmList: '알람 확인 중', alarmCancel: '알람 취소 중',
-    calling: (name: string) => `${name} 호출 중`, called: (name: string) => `${name} 호출 완료`,
     quoted: (text: string) => `"${text}"`,
     minutesLater: (n: number) => `${n}분 후`,
   },

@@ -37,21 +37,12 @@ describe('the status bubble for each tool', () => {
     ['alarm_set', { in_minutes: 5, note: 'private' }, { kind: 'alarm', text: T.alarmSet, detail: '5 分钟后' }],
     ['alarm_list', {}, { kind: 'alarm', text: T.alarmList }],
     ['alarm_cancel', { id: 'private' }, { kind: 'alarm', text: T.alarmCancel }],
-    ['private_extension', { path: 'private', text: 'private' }, { kind: 'work', text: T.called('private_extension') }],
+    ['private_extension', { path: 'private', text: 'private' }, undefined],
     ['console_send', { text: 'private' }, null],
     ['end_turn', {}, null],
   ] as const)('%s exposes only its public activity', (name, args, expected) => {
     expect(describePetTool(name, args, true)).toEqual(expected);
     expect(describePetTool(name, JSON.stringify(args), true)).toEqual(expected);
-  });
-
-  it('unknown and MCP tools read as calling/called by name only, never leaking arguments', () => {
-    expect(describePetTool('mcp_demo_ping', { url: 'private' }, false)).toEqual({ kind: 'work', text: T.calling('mcp_demo_ping') });
-    expect(describePetTool('mcp_demo_ping', { url: 'private' }, true)).toEqual({ kind: 'work', text: T.called('mcp_demo_ping') });
-    const long = 'mcp_' + 'x'.repeat(40);
-    const shown = describePetTool(long, {}, false);
-    expect(shown?.text).toContain('…');
-    expect([...(shown?.text ?? '')].length).toBeLessThanOrEqual(26);
   });
 
   it('keeps only the last path segment on either platform and truncates to 20 characters', () => {
