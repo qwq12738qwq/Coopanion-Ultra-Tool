@@ -359,11 +359,19 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 纯表达动作(pet_act/pet_quiet)不计入干活。
      */
     override declareSessions(): SessionDecl[] {
-      return super.declareSessions().map((decl) => decl.id === 'main' ? { ...decl, tools: () => this.countedTools(decl) } : decl);
+      // 原地换 tools、不展开 decl：展开会把 outputTap 的活 getter 求值成装配时刻的快照
+      // （那一刻宠物页还没连上，tap 会永远是空的），字段描述符必须原样保留。
+      const decls = super.declareSessions();
+      for (const decl of decls) {
+        if (decl.id !== 'main') continue;
+        const tools = decl.tools;
+        decl.tools = () => this.countedTools(tools);
+      }
+      return decls;
     }
 
-    private countedTools(decl: SessionDecl): ToolDef[] {
-      return decl.tools().map((def) => {
+    private countedTools(tools: () => ToolDef[]): ToolDef[] {
+      return tools().map((def) => {
         const handler = def.handler;
         if (!handler) return def;
         return {

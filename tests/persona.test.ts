@@ -347,6 +347,18 @@ describe('批末汇报门槛', () => {
     return { dir, p, injected, call, batch, reminders };
   }
 
+  it('declareSessions 保留 outputTap 活 getter:连接后取到的 tap 实时生效', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
+    let connected = false;
+    const fakeTap = { onEvent: () => {} };
+    const fakeWorld = { id: 'fake', tools: () => [], outputTap: () => connected ? fakeTap : undefined };
+    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld] } as never);
+    const decl = p.declareSessions()[0]!;
+    expect(decl.outputTap).toBeUndefined();
+    connected = true;
+    expect(decl.outputTap).toBe(fakeTap);
+  });
+
   it('干了活没汇报,批末注入提醒', async () => {
     const g = gatedPersona();
     await g.batch(async () => { await g.call('write_file', { path: 'a.md', content: 'x' }); });
