@@ -42,6 +42,7 @@ const fr: Translation<CoreText> = {
     delete: 'Supprime', moveFile: 'Déplace', save: 'Enregistre', screen: "Regarde l'écran", windows: 'Regarde les fenêtres ouvertes', rightClick: 'Fait un clic droit', doubleClick: 'Double-clique', click: 'Clique',
     move: 'Déplace la souris', drag: 'Fait glisser', mouseDown: 'Enfonce le bouton de la souris', mouseUp: 'Relâche le bouton de la souris', scroll: 'Fait défiler', focus: 'Change de fenêtre', type: 'Tape', key: 'Appuie sur', wait: 'Attend',
     alarmSet: 'Règle une alarme', alarmList: 'Consulte les alarmes', alarmCancel: 'Annule une alarme',
+    calling: (name: string) => `Appel de ${name}`, called: (name: string) => `${name} terminé`,
     quoted: (text: string) => `« ${text} »`,
     minutesLater: (n: number) => `dans ${n} min`,
   },

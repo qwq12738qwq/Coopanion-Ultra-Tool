@@ -71,7 +71,8 @@ export function petToolDescriber(language: () => Language): DescribeTool {
       case 'alarm_list': return show('alarm', s.alarmList);
       case 'alarm_cancel': return show('alarm', s.alarmCancel);
       case 'console_send': case 'end_turn': return null;
-      default: return undefined;
+      // 未知与动态(MCP)工具没有专属措辞:只报工具名(截断),参数永不外露
+      default: return show('work', done ? s.called(shorten(name)) : s.calling(shorten(name)));
     }
   };
 }

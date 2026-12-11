@@ -42,6 +42,7 @@ const it: Translation<CoreText> = {
     delete: 'Elimina', moveFile: 'Sposta', save: 'Salva', screen: 'Guarda lo schermo', windows: 'Guarda le finestre aperte', rightClick: 'Fa clic destro', doubleClick: 'Fa doppio clic', click: 'Fa clic',
     move: 'Muove il mouse', drag: 'Trascina', mouseDown: 'Preme il tasto del mouse', mouseUp: 'Rilascia il tasto del mouse', scroll: 'Scorre', focus: 'Cambia finestra', type: 'Digita', key: 'Preme', wait: 'Aspetta',
     alarmSet: 'Imposta una sveglia', alarmList: 'Controlla le sveglie', alarmCancel: 'Annulla una sveglia',
+    calling: (name: string) => `Chiamata a ${name}`, called: (name: string) => `${name} completata`,
     quoted: (text: string) => `«${text}»`,
     minutesLater: (n: number) => `tra ${n} min`,
   },
