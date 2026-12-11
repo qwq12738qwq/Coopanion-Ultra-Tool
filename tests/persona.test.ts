@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ToolDef } from 'cortico/core/types.ts';
@@ -314,6 +314,28 @@ describe('handoff 后注入用户最后一句要求', () => {
     attachFake(p, injected);
     await p.onHandoff([userMsg('[system] The app restarted; the session carries on.')], { hardTokens: null });
     expect(injected.some((t) => t.includes('last request before the clear'))).toBe(false);
+  });
+
+  it('交接后只保留最近 3 份交接笔记,刚写的那份在内', async () => {
+    const { dir, p } = persona();
+    const handoffs = join(dir, 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    for (let k = 1; k <= 12; k++) {
+      const file = join(handoffs, `old-${String(k).padStart(2, '0')}.md`);
+      writeFileSync(file, `note ${k}`);
+      const when = new Date(Date.UTC(2026, 0, k, 12, 0, 0));
+      utimesSync(file, when, when);
+    }
+    attachFake(p, []);
+    await p.onHandoff([], { hardTokens: null });
+    const names = readdirSync(handoffs);
+    expect(names).toHaveLength(3);
+    const fresh = (p as unknown as { lastHandoffFile: string }).lastHandoffFile.split('/').pop();
+    expect(names).toContain(fresh);
+    expect(existsSync(join(handoffs, 'old-01.md'))).toBe(false);
+    expect(existsSync(join(handoffs, 'old-10.md'))).toBe(false);
+    expect(existsSync(join(handoffs, 'old-11.md'))).toBe(true);
+    expect(existsSync(join(handoffs, 'old-12.md'))).toBe(true);
   });
 });
 

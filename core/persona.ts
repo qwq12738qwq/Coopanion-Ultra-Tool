@@ -57,6 +57,8 @@ export const MEMORY_NOTE = [
   '- When two files turn out to hold the same thing, merge them into one there and then and delete the other.',
   `- What you promised the person and what you left unfinished go in ${TODO_FILE}, each with the date it came up; `
     + 'for one due at a set time, also set an alarm. Take an entry out once it is done.',
+  `- Plans and to-dos belong in ${TODO_FILE} only. Scratch and temporary output goes in tmp/ and is deleted `
+    + 'when you are done with it, and the workspace root gets no new files.',
   '- Anything tied to a time has its date in the name: a running log one file per month (log/2026-10.md), one day\'s events by the day. '
     + 'Inside files, write dates as dates (2026-11-09), not "today" or "tomorrow": you will read them on another day. '
     + 'Each batch of new events comes with its date.',
@@ -193,6 +195,8 @@ export function lastUserInstruction(snapshot: readonly ContextRecord[]): string 
 
 /** 纯表达动作不计入干活:回个表情、安静控制本身就是社交回应,不必另行汇报。 */
 const EXPRESSION_ONLY = new Set(['pet_act', 'pet_quiet']);
+/** 交接笔记保留份数:每次交接后删掉更旧的,免得目录无限长下去。 */
+const HANDOFF_KEEP = 3;
 /** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
 const REPORT_NUDGE_LIMIT = 2;
 
@@ -337,7 +341,27 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           'handoff',
         );
       }
+      this.pruneHandoffs();
       return result;
+    }
+
+    /** 删掉更旧的交接笔记,只留最近 HANDOFF_KEEP 份;失败只记 warn,不影响交接本身。 */
+    private pruneHandoffs(): void {
+      try {
+        const dir = join(this.memoryDir, 'handoffs');
+        if (!existsSync(dir)) return;
+        const notes = readdirSync(dir)
+          .flatMap((name) => {
+            if (!name.endsWith('.md')) return [];
+            const path = join(dir, name);
+            const info = statSync(path);
+            return info.isFile() ? [{ name, mtime: info.mtimeMs }] : [];
+          })
+          .sort((a, b) => b.mtime - a.mtime || a.name.localeCompare(b.name));
+        for (const note of notes.slice(HANDOFF_KEEP)) unlinkSync(join(dir, note.name));
+      } catch (err) {
+        console.warn('[persona] pruning old handoff notes failed', err);
+      }
     }
 
     protected override handoffNoteLines(): string[] {
