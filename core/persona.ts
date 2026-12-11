@@ -197,6 +197,8 @@ export function lastUserInstruction(snapshot: readonly ContextRecord[]): string 
 const EXPRESSION_ONLY = new Set(['pet_act', 'pet_quiet']);
 /** 交接笔记保留份数:每次交接后删掉更旧的,免得目录无限长下去。 */
 const HANDOFF_KEEP = 3;
+/** 交接冷却(毫秒):刚交接完的窗口里批末不重复判压,免得笔记回灌立刻再触发交接刷出空笔记。 */
+const HANDOFF_COOLDOWN_MS = 120_000;
 /** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
 const REPORT_NUDGE_LIMIT = 2;
 /** 会话层回执截断只对不高于这个阶段预算(令牌)的窗口启用;当前部署阶段预算为 128k,须在其内。 */
@@ -225,6 +227,8 @@ export function coopanionPersona(Base: typeof Cormini) {
     private commits: Promise<unknown> = Promise.resolve();
     /** 本批的计数:干活(write|act 调用)、汇报(speak 调用)、是否收到过用户消息;批的开始清零。 */
     private batchWork = 0;
+    /** 上次交接完成的时刻(毫秒);冷却期内批末跳过上游压力裁量。 */
+    private lastHandoffAt = 0;
     private batchSpoke = 0;
     private batchTask = false;
     private batchOpen = false;
@@ -359,6 +363,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           'handoff',
         );
       }
+      this.lastHandoffAt = Date.now();
       this.pruneHandoffs();
       return result;
     }
@@ -462,7 +467,9 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 同一串里最多追问 REPORT_NUDGE_LIMIT 次;说过话即清零。
      */
     override onBatchEnd(): void {
-      super.onBatchEnd();
+      // 冷却期内跳过上游压力裁量:笔记刚注入、开局估算必然还高,立刻再判必然又触发交接。
+      // 跳过期间上游的批边界状态多留一轮,压力速记的切分点略早,不影响正确性。
+      if (Date.now() - this.lastHandoffAt >= HANDOFF_COOLDOWN_MS) super.onBatchEnd();
       const work = this.batchWork;
       const spoke = this.batchSpoke;
       const task = this.batchTask;

@@ -232,6 +232,7 @@ describe('handoffs after the first', () => {
 
     // Core's order: the handoff runs, that batch ends, and the next batch is delivered into the new session
     await p.onHandoff([], { hardTokens: null });
+    (p as unknown as { lastHandoffAt: number }).lastHandoffAt = Date.now() - 121_000;
     estTokens = 0;
     p.onBatchEnd();
     p.onDelivery({ events: [] });
@@ -255,11 +256,13 @@ describe('handoffs after the first', () => {
     } as never);
 
     await p.onHandoff([], { hardTokens: null });
+    (p as unknown as { lastHandoffAt: number }).lastHandoffAt = Date.now() - 121_000;
     p.onDelivery({ events: [] });
     p.onBatchEnd();
     expect(asked).toBe(1);
 
     await p.onHandoff([], { hardTokens: null });
+    (p as unknown as { lastHandoffAt: number }).lastHandoffAt = Date.now() - 121_000;
     p.onDelivery({ events: [] });
     for (let k = 0; k < 4; k++) p.onBatchEnd();
     expect(asked).toBe(1);
@@ -336,6 +339,29 @@ describe('handoff 后注入用户最后一句要求', () => {
     expect(existsSync(join(handoffs, 'old-10.md'))).toBe(false);
     expect(existsSync(join(handoffs, 'old-11.md'))).toBe(true);
     expect(existsSync(join(handoffs, 'old-12.md'))).toBe(true);
+  });
+
+  it('刚交接完的冷却期内批末不再走压力裁量,冷却后恢复', async () => {
+    const { p } = persona();
+    const injected: string[] = [];
+    let handoffs = 0;
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: null, estTokens: 999_999, hardTokens: null, openingTokens: 0 }),
+      injectInternal: (text: string) => { injected.push(text); },
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => { handoffs++; return true; },
+      log: { warn: () => {}, error: () => {} },
+    } as never);
+    await p.onHandoff([], { hardTokens: null });
+    injected.length = 0;
+    p.onDelivery({ events: [] });
+    p.onBatchEnd();
+    expect(injected.some((t) => t.includes('A handoff is coming'))).toBe(false);
+    expect(handoffs).toBe(0);
+    (p as unknown as { lastHandoffAt: number }).lastHandoffAt = Date.now() - 121_000;
+    p.onBatchEnd();
+    expect(injected.some((t) => t.includes('A handoff is coming'))).toBe(true);
   });
 });
 
