@@ -3,7 +3,7 @@ import type { NativeChatMessage } from 'cortico/providers/transport/native-types
 import { NOT_EXECUTED_BARRIER } from 'cortico/core/markers.ts';
 import { SYNTHETIC_REASONING_TEXT } from 'cortico/providers/transport/responses-input.ts';
 import {
-  DEFAULT_TURN_WINDOW, isNotExecuted, projectReasoning, turnStart,
+  DEFAULT_TURN_WINDOW, UNKNOWN_RECEIPT_BUDGET, isNotExecuted, projectReasoning, receiptBudgetFor, turnStart,
 } from '../src/reasoning.ts';
 
 type Calls = NonNullable<NativeChatMessage['tool_calls']>;
@@ -137,5 +137,67 @@ describe('the turn window of enhanced', () => {
     for (let count = 16; count < 23; count++) expect(wire(count + 1).startsWith(prefix(count)), String(count)).toBe(true);
     expect(wire(16).startsWith(prefix(15))).toBe(false);
     expect(wire(24).startsWith(prefix(23))).toBe(false);
+  });
+});
+
+describe('the enhanced receipt budget', () => {
+  const contents = (messages: readonly NativeChatMessage[]): string[] =>
+    messages.filter((m) => m.role === 'tool').map((m) => m.content);
+  const totalOf = (messages: readonly NativeChatMessage[]): number =>
+    messages.reduce((n, m) => n + m.content.length, 0);
+  // budget 8000 → per-receipt target 2000 (head 1500, tail 500)
+  const history: NativeChatMessage[] = [
+    user('问'), act('c1', '想 1'), result('c1', 'a'.repeat(20_000)),
+    act('c2', '想 2'), result('c2', 'b'.repeat(12_000)),
+    act('c3', '想 3'), result('c3', '[ok]'),
+  ];
+
+  it('truncates the largest receipt first until the total fits, marker naming the omitted count', () => {
+    const projected = projectReasoning(history, { mode: 'enhanced', receiptBudget: 8000 });
+    const [first, second, third] = contents(projected);
+    expect(first!.startsWith('a'.repeat(1500))).toBe(true);
+    expect(first!.endsWith('a'.repeat(500))).toBe(true);
+    expect(first).toContain('truncated 18000 of 20000 chars');
+    expect(first).toContain('call again with a narrower query or page for the rest');
+    expect(second).toContain('truncated 10000 of 12000 chars');
+    expect(third).toBe('[ok]');
+    expect(totalOf(projected)).toBeLessThanOrEqual(8000);
+    // the session history is untouched: projection only
+    expect(contents(history)[0]).toHaveLength(20_000);
+  });
+
+  it('leaves every byte when the total fits the budget', () => {
+    const fitted = projectReasoning(history, { mode: 'enhanced', receiptBudget: 1_000_000 });
+    expect(fitted).toEqual(projectReasoning(history, { mode: 'enhanced' }));
+    expect(JSON.stringify(fitted)).toBe(JSON.stringify(projectReasoning(history, { mode: 'enhanced' })));
+  });
+
+  it('never truncates in keep or off mode, over budget or not', () => {
+    expect(projectReasoning(history, { mode: 'keep', receiptBudget: 100 })).toEqual(history);
+    expect(contents(projectReasoning(history, { mode: 'off', receiptBudget: 100 }))).toEqual(contents(history));
+  });
+
+  it('cuts equal-length receipts in appearance order', () => {
+    // budget 16000 → target 4000; cutting the first receipt alone fits, so the second stays whole
+    const tied: NativeChatMessage[] = [
+      user('问'), act('c1', ''), result('c1', 'a'.repeat(10_000)),
+      act('c2', ''), result('c2', 'b'.repeat(10_000)),
+    ];
+    const [first, second] = contents(projectReasoning(tied, { mode: 'enhanced', receiptBudget: 16_000 }));
+    expect(first).toContain('truncated 6000 of 10000 chars');
+    expect(second).toBe('b'.repeat(10_000));
+  });
+
+  it('is deterministic for the same input', () => {
+    const once = projectReasoning(history, { mode: 'enhanced', receiptBudget: 8000 });
+    const twice = projectReasoning(history, { mode: 'enhanced', receiptBudget: 8000 });
+    expect(JSON.stringify(twice)).toBe(JSON.stringify(once));
+  });
+
+  it('derives the budget from the window at ×3 ×0.75, with a stated fallback', () => {
+    expect(receiptBudgetFor(100_000)).toBe(225_000);
+    expect(receiptBudgetFor(128_000)).toBe(288_000);
+    expect(receiptBudgetFor(undefined)).toBe(UNKNOWN_RECEIPT_BUDGET);
+    expect(receiptBudgetFor(0)).toBe(UNKNOWN_RECEIPT_BUDGET);
   });
 });

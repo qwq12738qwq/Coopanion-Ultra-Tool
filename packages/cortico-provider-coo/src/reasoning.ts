@@ -3,7 +3,9 @@
  * the request carries. A turn ends when an assistant response has no tool calls, or when a call to a
  * turn-ending tool has a receipt that says it ran. `enhanced` drops reasoning from before that
  * boundary and, inside the turn, from steps older than about two windows; the window moves only at
- * multiples of its width, so the projected prefix stays fixed between those crossings.
+ * multiples of its width, so the projected prefix stays fixed between those crossings. `enhanced`
+ * also fits the request to a character budget by truncating the longest tool receipts first; that
+ * changes only this projection — the session record keeps every receipt whole.
  */
 import {
   NOT_EXECUTED_BARRIER, NOT_EXECUTED_INCOMPLETE, NOT_EXECUTED_INTERRUPTED,
@@ -66,6 +68,21 @@ export interface ProjectReasoningOptions {
   turnWindow?: number;
   /** Fill a tool-call assistant after the newest user message that has no reasoning. */
   synthetic?: boolean;
+  /**
+   * Total projected characters `enhanced` fits the request to by truncating tool receipts, longest
+   * first. Absent leaves receipts whole; `keep` and `off` never truncate. Only the request changes.
+   */
+  receiptBudget?: number;
+}
+
+/** Receipt character budget when the model's window is unknown: about 42k tokens at ×3 chars/token ×0.75. */
+export const UNKNOWN_RECEIPT_BUDGET = 96_000;
+
+/** Receipt character budget for a known window: tokens ×3 (chars per token) ×0.75, floored. */
+export function receiptBudgetFor(windowTokens: number | undefined): number {
+  return windowTokens !== undefined && Number.isFinite(windowTokens) && windowTokens > 0
+    ? Math.floor(windowTokens * 3 * 0.75)
+    : UNKNOWN_RECEIPT_BUDGET;
 }
 
 /**
@@ -78,12 +95,56 @@ export function projectReasoning(
   opts: ProjectReasoningOptions,
 ): NativeChatMessage[] {
   const projected = withoutOldReasoning(messages, opts);
-  if (!opts.synthetic) return projected;
   const newestUser = lastUser(projected);
-  return projected.map((message, index) => index > newestUser && message.role === 'assistant'
+  const padded = !opts.synthetic ? projected : projected.map((message, index) => index > newestUser && message.role === 'assistant'
     && message.tool_calls?.length && !message.reasoning_content
     ? { ...message, reasoning_content: SYNTHETIC_REASONING_TEXT }
     : message);
+  return opts.mode === 'enhanced' && opts.receiptBudget !== undefined && Number.isFinite(opts.receiptBudget) && opts.receiptBudget > 0
+    ? fitReceipts(padded, Math.floor(opts.receiptBudget))
+    : padded;
+}
+
+/** Characters a request carries: text, reasoning, and tool-call names and arguments. */
+function charTotal(messages: readonly NativeChatMessage[]): number {
+  let total = 0;
+  for (const message of messages) {
+    total += message.content.length + (message.reasoning_content?.length ?? 0);
+    for (const call of message.tool_calls ?? []) total += call.function.name.length + call.function.arguments.length;
+  }
+  return total;
+}
+
+/**
+ * Truncates tool receipts, longest first (ties by appearance), until the projected total fits the
+ * budget. Receipts stop at the per-receipt target even if the total is still over: the upstream
+ * overflow path owns the rest. Deterministic for identical input.
+ */
+function fitReceipts(messages: readonly NativeChatMessage[], budget: number): NativeChatMessage[] {
+  let over = charTotal(messages) - budget;
+  if (over <= 0) return [...messages];
+  const target = Math.max(1500, Math.min(8000, Math.floor(budget / 4)));
+  const order = messages
+    .map((message, index) => ({ index, length: message.role === 'tool' ? message.content.length : 0 }))
+    .filter(({ length }) => length > target)
+    .sort((a, b) => b.length - a.length || a.index - b.index);
+  const out = [...messages];
+  for (const { index } of order) {
+    if (over <= 0) break;
+    const message = out[index]!;
+    const cut = truncateReceipt(message.content, target);
+    over -= message.content.length - cut.length;
+    out[index] = { ...message, content: cut };
+  }
+  return out;
+}
+
+/** Head 3/4 and tail 1/4 of `target` chars, with what was omitted and how to re-read it between. */
+function truncateReceipt(text: string, target: number): string {
+  const head = Math.floor(target * 3 / 4);
+  const tail = target - head;
+  const omitted = text.length - target;
+  return `${text.slice(0, head)}…[truncated ${omitted} of ${text.length} chars for this request; call again with a narrower query or page for the rest]${text.slice(text.length - tail)}`;
 }
 
 function withoutOldReasoning(

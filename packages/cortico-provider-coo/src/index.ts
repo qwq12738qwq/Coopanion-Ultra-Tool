@@ -34,7 +34,7 @@ import { vendorPrices } from './pricing.ts';
 import { VendorResponses, responsesAudioMime } from './responses.ts';
 import { cooText } from './strings.ts';
 import { plainRemote } from './address.ts';
-import { DEFAULT_TURN_WINDOW, PAST_REASONING_MODES, type PastReasoning } from './reasoning.ts';
+import { DEFAULT_TURN_WINDOW, PAST_REASONING_MODES, receiptBudgetFor, type PastReasoning } from './reasoning.ts';
 import { PROTOCOLS, VENDORS, effortOf, locate, siteOf, vendorOf, vendorName, type Language as VendorLanguage, type Protocol } from './vendors.ts';
 
 /** vendors.ts spells out Cortico's `Language`; this stops compiling when the two differ. */
@@ -301,6 +301,7 @@ export const COO = {
           baseUrl: entry.baseUrl, apiKey, media, keepThinking: host.keepThinking, log: host.log, effort,
           syntheticReasoning: vendor?.syntheticReasoning,
           pastReasoning: () => pastReasoningOf(current()),
+          receiptBudget: (model) => receiptBudgetFor(stated(model) ?? catalog.contextWindow(model)),
           turnWindow: () => turnWindowOf(current()),
           parallelToolCalls: () => parallelToolCallsOf(current()),
         })
