@@ -14,7 +14,7 @@ export const cooText: Partial<typeof en> = {
   parallelToolCalls: '並行工具呼叫',
   parallelToolCallsHint: '開啟後請求帶上 parallel_tool_calls，模型可在一次回應裡給出多個互不相依的工具呼叫；服務不支援這個欄位時忽略它。',
   retryAttempts: '重試次數',
-  retryAttemptsHint: '留空或填 0 只傳一次。傳輸中斷、429 與 5xx 時按此次數在供應商層重試(退避 1 秒起倍增、封頂 60 秒);之後整輪請求仍可由應用再退避重試。',
+  retryAttemptsHint: '留空或填 0 只傳一次。傳輸中斷、429 與 5xx 時按此次數在供應商層重試(退避 1 秒、4 秒、10 秒,之後重複 10 秒);之後整輪請求仍可由應用再退避重試。',
   badParallelToolCalls: 'parallelToolCalls 只能是 true 或 false。',
   httpRemote: "遠端位址只能用 https:http 不加密，API Key 和對話會以明文傳輸。本機和區域網路的位址可以用 http。",
   chatgpt: {

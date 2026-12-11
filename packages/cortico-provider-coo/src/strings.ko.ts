@@ -14,7 +14,7 @@ export const cooText: Partial<typeof en> = {
   parallelToolCalls: '병렬 도구 호출',
   parallelToolCallsHint: '켜면 parallel_tool_calls를 보내 모델이 한 응답에서 독립적인 도구 호출을 여러 개 낼 수 있습니다. 지원하지 않는 서비스는 이 항목을 무시합니다.',
   retryAttempts: '재시도 횟수',
-  retryAttemptsHint: '비우거나 0이면 한 번만 보냅니다. 연결 끊김·429·5xx일 때 이 횟수만큼 공급자 계층에서 재시도합니다(대기는 1초부터 배증, 상한 60초). 이후 라운드 전체는 앱이 다시 재시도합니다.',
+  retryAttemptsHint: '비우거나 0이면 한 번만 보냅니다. 연결 끊김·429·5xx일 때 이 횟수만큼 공급자 계층에서 재시도합니다(대기는 1초, 4초, 이후 10초 반복). 이후 라운드 전체는 앱이 다시 재시도합니다.',
   badParallelToolCalls: 'parallelToolCalls는 true 또는 false만 됩니다.',
   httpRemote: "원격 주소는 https만 쓸 수 있습니다. http는 암호화되지 않아 API Key와 대화가 평문으로 전송됩니다. 이 컴퓨터나 로컬 네트워크의 주소는 http를 써도 됩니다.",
   chatgpt: {

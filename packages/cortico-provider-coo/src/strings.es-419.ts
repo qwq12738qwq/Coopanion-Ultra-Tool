@@ -14,7 +14,7 @@ export const cooText: Partial<typeof en> = {
   parallelToolCalls: 'Llamadas de herramientas en paralelo',
   parallelToolCallsHint: 'Envía parallel_tool_calls para que el modelo dé varias llamadas de herramientas independientes en una misma respuesta; el servicio que no lo admite ignora el campo.',
   retryAttempts: 'Intentos',
-  retryAttemptsHint: 'Vacío o 0 envía una sola vez. Ante corte, 429 o 5xx se reintenta en la capa del proveedor hasta este número (espera desde 1 s duplicando, máximo 60 s); después la app puede reintentar la ronda completa.',
+  retryAttemptsHint: 'Vacío o 0 envía una sola vez. Ante corte, 429 o 5xx se reintenta en la capa del proveedor hasta este número (espera de 1 s, 4 s y luego 10 s repetido); después la app puede reintentar la ronda completa.',
   badParallelToolCalls: 'parallelToolCalls es true o false.',
   httpRemote: "Una dirección remota debe usar https: http no está cifrado, así que la API Key y la conversación viajarían en texto plano. Las direcciones de esta computadora o de la red local pueden usar http.",
   chatgpt: {

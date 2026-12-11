@@ -25,7 +25,7 @@ const zh = {
   parallelToolCalls: '并行工具调用',
   parallelToolCallsHint: '打开后请求带上 parallel_tool_calls,模型可以在一次响应里给出多个互不依赖的工具调用;服务不支持这个字段时忽略它。',
   retryAttempts: '重试次数',
-  retryAttemptsHint: '留空或填 0 只发一次。传输断开、429 与 5xx 时按此次数在供应商层重试(退避 1 秒起倍增、封顶 60 秒);之后整轮请求仍可由应用再退避重试。',
+  retryAttemptsHint: '留空或填 0 只发一次。传输断开、429 与 5xx 时按此次数在供应商层重试(退避 1 秒、4 秒、10 秒,之后重复 10 秒);之后整轮请求仍可由应用再退避重试。',
   badParallelToolCalls: 'parallelToolCalls 只能是 true 或 false。',
   httpRemote: "远程地址只能用 https:http 不加密，API Key 和对话会明文传输。本机和局域网的地址可以用 http。",
   chatgpt: {
@@ -55,7 +55,7 @@ export const en: typeof zh = {
   parallelToolCalls: 'Parallel tool calls',
   parallelToolCallsHint: 'Sends parallel_tool_calls, so the model may give several independent tool calls in one response; a service that does not support the field ignores it.',
   retryAttempts: 'Retry attempts',
-  retryAttemptsHint: 'Unset or 0 sends once. On a dropped transport, 429 or 5xx the request is retried at this layer up to this many times (backoff from 1s doubling, capped at 60s); the app may then still resubmit the round.',
+  retryAttemptsHint: 'Unset or 0 sends once. On a dropped transport, 429 or 5xx the request is retried at this layer up to this many times (backoff 1s, 4s, then 10s repeated); the app may then still resubmit the round.',
   badParallelToolCalls: 'parallelToolCalls is either true or false.',
   httpRemote: "A remote address must use https: http is not encrypted, so the API Key and the conversation would travel in plain text. Addresses on this computer or the local network may use http.",
   chatgpt: {

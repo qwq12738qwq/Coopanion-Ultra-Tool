@@ -101,8 +101,8 @@ export const retryAttemptsOf = (entry: LLMProviderEntry): number => {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(10, Math.floor(value)) : 0;
 };
 
-/** 供应商层重试的退避表(毫秒):从 1 秒起递增、封顶 60 秒;次数由入口的 retryAttempts 决定。 */
-const RETRY_BACKOFF_MS: readonly number[] = [1_000, 3_000, 8_000, 20_000, 60_000];
+/** 供应商层重试的退避表(毫秒):与上游传输层同一张 [1s, 4s, 10s],超出后重复末档;次数由入口的 retryAttempts 决定。 */
+const RETRY_BACKOFF_MS: readonly number[] = [1_000, 4_000, 10_000];
 
 /** 一次可重试的供应商失败:传输断开(0)、限流(429)与服务端错误(5xx)。 */
 function retryableFailure(err: unknown): boolean {
