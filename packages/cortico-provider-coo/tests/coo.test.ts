@@ -13,7 +13,7 @@ import type { Request } from 'cortico/protocol/open-responses/index.ts';
 import { functionCall, functionResult, message, record, type ContextMeta, type ContextRecord } from 'cortico/protocol/open-responses/context.ts';
 import { RESERVED_FRAME_NAMES } from 'cortico/core/loop.ts';
 import { blobLine } from 'cortico/core/blobs.ts';
-import COO, { OFF_PEAK, VENDORS, VENDOR_ICONS, parallelToolCallsOf, pastReasoningOf, protocolOf, turnWindowOf, vendorEntry, vendorOf } from '../src/index.ts';
+import COO, { OFF_PEAK, VENDORS, VENDOR_ICONS, parallelToolCallsOf, pastReasoningOf, protocolOf, retryAttemptsOf, turnWindowOf, vendorEntry, vendorOf } from '../src/index.ts';
 import { DEFAULT_TURN_WINDOW, PAST_REASONING_MODES } from '../src/reasoning.ts';
 import { PROTOCOLS, endpointName, locate, regionsOf, siteOf } from '../src/vendors.ts';
 import { connectVendor, type WebUiCall } from '../src/connect.ts';
@@ -69,6 +69,52 @@ describe('Coo Pet Provider', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  /** A stub server that answers 500 for the first `failures` requests, then the usual completed response. */
+  async function flakyStub(failures: number): Promise<{ url: string; seen: string[] }> {
+    const seen: string[] = [];
+    let left = failures;
+    server = createServer(async (req, res) => {
+      let raw = '';
+      for await (const c of req) raw += c;
+      seen.push(req.url ?? '');
+      if (left-- > 0) {
+        res.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'boom' } }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        id: 'resp_1', object: 'response', model: 'deepseek-flash', status: 'completed', created_at: 1,
+        output: [{ type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: '你好', annotations: [] }] }],
+        usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12, input_tokens_details: { cached_tokens: 4 }, output_tokens_details: { reasoning_tokens: 0 } },
+      }));
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    return { url: `http://127.0.0.1:${(server!.address() as { port: number }).port}`, seen };
+  }
+
+  it('retryAttemptsOf reads the count, unset and junk as none, capped', () => {
+    expect(retryAttemptsOf(entry())).toBe(0);
+    expect(retryAttemptsOf(entry({ options: { retryAttempts: 3 } }))).toBe(3);
+    expect(retryAttemptsOf(entry({ options: { retryAttempts: 99 } }))).toBe(10);
+    expect(retryAttemptsOf(entry({ options: { retryAttempts: -1 } }))).toBe(0);
+    expect(retryAttemptsOf(entry({ options: { retryAttempts: 'x' } }))).toBe(0);
+  });
+
+  it('retryAttempts: 5xx twice then success resolves within the extra attempts', async () => {
+    const { url, seen } = await flakyStub(2);
+    const instance = COO.create('deepseek', entry({ baseUrl: url, options: { retryAttempts: 2 } }), host() as never);
+    const request = { model: 'deepseek-flash', input: [] } as unknown as Request;
+    const out = await instance.client.respond(request, {});
+    expect(out.response.output[0]).toMatchObject({ type: 'message' });
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+  }, 30_000);
+
+  it('retryAttempts unset: a persistent 5xx still rejects', async () => {
+    const { url } = await flakyStub(99);
+    const instance = COO.create('deepseek', entry({ baseUrl: url }), host() as never);
+    const request = { model: 'deepseek-flash', input: [] } as unknown as Request;
+    await expect(instance.client.respond(request, {})).rejects.toThrow();
+  }, 30_000);
 
   it('passes the provider dry mount', () => {
     const report = dryMountProvider(COO, { scratchDir: mkdtempSync(join(tmpdir(), 'ds-dry-')) });

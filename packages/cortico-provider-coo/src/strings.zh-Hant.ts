@@ -13,6 +13,8 @@ export const cooText: Partial<typeof en> = {
   turnWindowHint: 'enhanced 在回合內保留的步數視窗，預設 8。步數是估算：一條帶工具呼叫的模型回應算一步，工具回執不單獨計數。',
   parallelToolCalls: '並行工具呼叫',
   parallelToolCallsHint: '開啟後請求帶上 parallel_tool_calls，模型可在一次回應裡給出多個互不相依的工具呼叫；服務不支援這個欄位時忽略它。',
+  retryAttempts: '重試次數',
+  retryAttemptsHint: '留空或填 0 只傳一次。傳輸中斷、429 與 5xx 時按此次數在供應商層重試(退避 1 秒起倍增、封頂 60 秒);之後整輪請求仍可由應用再退避重試。',
   badParallelToolCalls: 'parallelToolCalls 只能是 true 或 false。',
   httpRemote: "遠端位址只能用 https:http 不加密，API Key 和對話會以明文傳輸。本機和區域網路的位址可以用 http。",
   chatgpt: {

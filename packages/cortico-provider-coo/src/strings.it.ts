@@ -13,6 +13,8 @@ export const cooText: Partial<typeof en> = {
   turnWindowHint: 'Passi di ragionamento che enhanced conserva in un turno; 8 per impostazione predefinita. I passi sono approssimativi: una risposta del modello con chiamate agli strumenti conta come un passo, i risultati degli strumenti non contano.',
   parallelToolCalls: 'Chiamate agli strumenti in parallelo',
   parallelToolCallsHint: 'Invia parallel_tool_calls perché il modello proponga più chiamate indipendenti nella stessa risposta; il servizio che non lo supporta ignora il campo.',
+  retryAttempts: 'Tentativi',
+  retryAttemptsHint: 'Vuoto o 0 invia una sola volta. In caso di interruzione, 429 o 5xx si ritenta a questo livello fino a questo numero (attesa da 1 s raddoppiando, max 60 s); poi l\'app può riprovare l\'intero turno.',
   badParallelToolCalls: 'parallelToolCalls vale true o false.',
   httpRemote: "Un indirizzo remoto deve usare https: http non è cifrato, quindi l'API Key e la conversazione viaggerebbero in chiaro. Gli indirizzi di questo computer o della rete locale possono usare http.",
   chatgpt: {

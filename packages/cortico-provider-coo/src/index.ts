@@ -19,6 +19,7 @@
  * services are sent no assistant message without text.
  */
 import type { BaseProvider, ProviderModule, ProviderInstance } from 'cortico/providers/base.ts';
+import { GenerationError } from 'cortico/core/generation.ts';
 import type { LLMProviderEntry, ReasoningTier } from 'cortico/core/types.ts';
 import type { ConfigGroup } from 'cortico/core/config-schema.ts';
 import type { Language } from 'cortico/core/language.ts';
@@ -65,6 +66,11 @@ export interface CooOptions {
    * service without support ignores the field.
    */
   parallelToolCalls?: boolean;
+  /**
+   * Extra attempts at this layer when a request fails with a dropped transport, 429 or 5xx, before
+   * the error reaches the loop's own resubmit. Unset or 0 sends the request once.
+   */
+  retryAttempts?: number;
 }
 
 const cooOptions = (entry: LLMProviderEntry): CooOptions => (entry.options ?? {}) as CooOptions;
@@ -88,6 +94,55 @@ export const turnWindowOf = (entry: LLMProviderEntry): number => {
 
 /** Whether the endpoint asks for parallel tool calls; anything but `true` leaves the field out. */
 export const parallelToolCallsOf = (entry: LLMProviderEntry): boolean => cooOptions(entry).parallelToolCalls === true;
+
+/** Extra provider-layer attempts for a failed request; anything but a finite count >= 0 reads as none, capped at 10. */
+export const retryAttemptsOf = (entry: LLMProviderEntry): number => {
+  const value: unknown = cooOptions(entry).retryAttempts;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(10, Math.floor(value)) : 0;
+};
+
+/** 供应商层重试的退避表(毫秒):从 1 秒起递增、封顶 60 秒;次数由入口的 retryAttempts 决定。 */
+const RETRY_BACKOFF_MS: readonly number[] = [1_000, 3_000, 8_000, 20_000, 60_000];
+
+/** 一次可重试的供应商失败:传输断开(0)、限流(429)与服务端错误(5xx)。 */
+function retryableFailure(err: unknown): boolean {
+  return err instanceof GenerationError && (err.status === 0 || err.status === 429 || err.status >= 500);
+}
+
+function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolveSleep, rejectSleep) => {
+    if (signal?.aborted) return rejectSleep(signal.reason ?? new Error('aborted'));
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      rejectSleep(signal?.reason ?? new Error('aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolveSleep();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * 供应商层重试:在 loop 的整轮退避之外先在本层按入口选项多试几次。
+ * 只重试传输类失败;信号中断立即停手。
+ */
+async function retryRespond<T>(
+  run: () => Promise<T>, attempts: number, signal: AbortSignal | undefined,
+  warn: (message: string, err: unknown) => void,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      if (attempt >= attempts || signal?.aborted || !retryableFailure(err)) throw err;
+      const delay = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)]!;
+      warn(`供应商请求失败,${delay}ms 后重试(${attempt + 1}/${attempts})`, err);
+      await sleepMs(delay, signal);
+    }
+  }
+}
 
 /** The Messages API states an oversized prompt as `prompt is too long`, the Gemini API as a token count over the maximum. */
 function contextOverflow(error: { status: number; body: string }): boolean {
@@ -114,6 +169,9 @@ function optionsGroup(name: string, t: CooText): ConfigGroup {
         [`providers.${name}.options.parallelToolCalls`]: {
           type: 'boolean', title: t.parallelToolCalls, description: t.parallelToolCallsHint,
         },
+        [`providers.${name}.options.retryAttempts`]: {
+          type: 'integer', nullable: true, minimum: 0, title: t.retryAttempts, description: t.retryAttemptsHint,
+        },
       },
     },
   };
@@ -124,6 +182,7 @@ function normalize(entry: LLMProviderEntry): LLMProviderEntry {
   if (options.protocol === '') delete options.protocol;
   if (options.pastReasoning === '') delete options.pastReasoning;
   if (options.turnWindow === null) delete options.turnWindow;
+  if (options.retryAttempts === null) delete options.retryAttempts;
   return { ...entry, options };
 }
 
@@ -179,12 +238,16 @@ export const COO = {
     const protocol = protocolOf(entry);
     const media = { enabled: () => current().multimodal === true, read: host.readBlob };
     /** `client` behind the attachment fallback, declared so that `ProviderRegistry.bind` adds no second one. */
-    const withFallback = (client: BaseProvider) => ({
-      client: new AttachmentFallback(client, {
+    const withFallback = (client: BaseProvider) => {
+      const wrapped = new AttachmentFallback(client, {
         media, contextOverflow, accepts: (mime) => takes(current(), mime), log: host.log,
-      }),
-      handlesRefusedAttachments: true,
-    });
+      });
+      // 供应商层重试包在附件回退之外:整次请求(含回退)按入口选项重试,次数现读当前入口
+      const inner = wrapped.respond.bind(wrapped);
+      wrapped.respond = (request, options) =>
+        retryRespond(() => inner(request, options), retryAttemptsOf(current()), options?.signal, (message, err) => host.log.warn(message, err));
+      return { client: wrapped, handlesRefusedAttachments: true };
+    };
     const compatibilityKey = () => [vendor?.id ?? 'coo', name, ...(protocol === 'responses' ? [] : [protocol])];
     const stated = (model: string) => vendor?.contextWindows?.[model];
     // the listing carries the windows the vendor table states, so the console fills them in instead of asking

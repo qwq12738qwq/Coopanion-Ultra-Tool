@@ -13,6 +13,8 @@ export const cooText: Partial<typeof en> = {
   turnWindowHint: 'enhanced がターン内で残すステップ数です。既定は 8。ステップは概算で、ツール呼び出しを含むモデル応答 1 回を 1 ステップとし、ツール結果は数えません。',
   parallelToolCalls: '並列ツール呼び出し',
   parallelToolCallsHint: '有効にすると parallel_tool_calls を送り、モデルは 1 回の応答で独立した複数のツール呼び出しを返せます。未対応のサービスはこの項目を無視します。',
+  retryAttempts: '再試行回数',
+  retryAttemptsHint: '空欄または 0 では 1 回だけ送信します。接続切断・429・5xx のとき、この回数だけプロバイダ層で再試行します(待機は 1 秒から倍増し最大 60 秒)。その後もアプリ側でラウンド全体を再試行します。',
   badParallelToolCalls: 'parallelToolCalls は true か false のみです。',
   httpRemote: "リモートのアドレスは https のみ使えます。http は暗号化されず、API Key と会話が平文で送られます。このコンピューターやローカルネットワークのアドレスは http でもかまいません。",
   chatgpt: {
