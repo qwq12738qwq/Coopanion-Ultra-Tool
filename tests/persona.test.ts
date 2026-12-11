@@ -489,8 +489,12 @@ describe('小窗口会话层回执截断', () => {
     expect(out.failed).toBe(true);
   });
 
-  it('纯字符串回执不动(小窗口长文本)', async () => {
+  it('纯字符串长回执同样截断(小窗口长文本)', async () => {
     const { call } = receiptPersona(50_000);
-    expect(await call('fake_text', { chars: 9000 })).toBe('a'.repeat(9000));
+    const cap = capOf(50_000);
+    const out = String(await call('fake_text', { chars: 9000 }));
+    expect(out).toContain(`truncated ${9000 - cap} of 9000 chars`);
+    expect(out.startsWith('a'.repeat(Math.floor(cap * 3 / 4)))).toBe(true);
+    expect(out.length).toBeLessThan(9000);
   });
 });

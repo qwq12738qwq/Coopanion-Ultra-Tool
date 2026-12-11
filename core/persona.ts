@@ -430,14 +430,14 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
 
     /**
      * 小窗口的会话层回执截断:回执在进入会话前从源头截短,会话估算便与请求真实消耗对齐;
-     * 与 provider 的投影截断叠加时,已截断的回执在投影层通常不再超限。纯字符串回执不动,
-     * 截断只改 `text`,其余字段(`failed`、`blobs` 等)经展开原样保留。
+     * 与 provider 的投影截断叠加时,已截断的回执在投影层通常不再超限。对象形态只改 `text`,
+     * 其余字段(`failed`、`blobs` 等)经展开原样保留;纯字符串回执(如整份读取)同样截断。
      */
     private sessionReceipt(out: string | ToolOutcome): string | ToolOutcome {
-      if (typeof out === 'string') return out;
       const { maxTokens } = this.context();
       if (!Number.isFinite(maxTokens) || maxTokens <= 0 || maxTokens > RECEIPT_TRUNCATE_MAX_TOKENS) return out;
       const cap = receiptCapChars(maxTokens);
+      if (typeof out === 'string') return out.length > cap ? truncateReceiptText(out, cap) : out;
       return typeof out.text === 'string' && out.text.length > cap
         ? { ...out, text: truncateReceiptText(out.text, cap) }
         : out;
