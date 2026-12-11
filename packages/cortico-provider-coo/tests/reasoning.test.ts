@@ -3,7 +3,7 @@ import type { NativeChatMessage } from 'cortico/providers/transport/native-types
 import { NOT_EXECUTED_BARRIER } from 'cortico/core/markers.ts';
 import { SYNTHETIC_REASONING_TEXT } from 'cortico/providers/transport/responses-input.ts';
 import {
-  DEFAULT_TURN_WINDOW, UNKNOWN_RECEIPT_BUDGET, isNotExecuted, projectReasoning, receiptBudgetFor, turnStart,
+  DEFAULT_TURN_WINDOW, UNKNOWN_RECEIPT_BUDGET, adaptiveTurnWindow, isNotExecuted, projectReasoning, receiptBudgetFor, turnStart,
 } from '../src/reasoning.ts';
 
 type Calls = NonNullable<NativeChatMessage['tool_calls']>;
@@ -137,6 +137,27 @@ describe('the turn window of enhanced', () => {
     for (let count = 16; count < 23; count++) expect(wire(count + 1).startsWith(prefix(count)), String(count)).toBe(true);
     expect(wire(16).startsWith(prefix(15))).toBe(false);
     expect(wire(24).startsWith(prefix(23))).toBe(false);
+  });
+});
+
+describe('adaptiveTurnWindow', () => {
+  it('takes each tier at its lower boundary and the tier below just under it', () => {
+    expect(adaptiveTurnWindow(192_000)).toBe(8);
+    expect(adaptiveTurnWindow(191_999)).toBe(6);
+    expect(adaptiveTurnWindow(96_000)).toBe(6);
+    expect(adaptiveTurnWindow(95_999)).toBe(4);
+    expect(adaptiveTurnWindow(48_000)).toBe(4);
+    expect(adaptiveTurnWindow(47_999)).toBe(2);
+    expect(adaptiveTurnWindow(8_000)).toBe(2);
+    expect(adaptiveTurnWindow(1)).toBe(2);
+  });
+
+  it('falls back to the default width for an unknown or unusable window', () => {
+    expect(adaptiveTurnWindow(undefined)).toBe(DEFAULT_TURN_WINDOW);
+    expect(adaptiveTurnWindow(0)).toBe(DEFAULT_TURN_WINDOW);
+    expect(adaptiveTurnWindow(-1)).toBe(DEFAULT_TURN_WINDOW);
+    expect(adaptiveTurnWindow(Number.NaN)).toBe(DEFAULT_TURN_WINDOW);
+    expect(adaptiveTurnWindow(Number.POSITIVE_INFINITY)).toBe(DEFAULT_TURN_WINDOW);
   });
 });
 

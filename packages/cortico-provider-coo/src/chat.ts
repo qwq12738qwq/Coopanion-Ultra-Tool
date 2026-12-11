@@ -23,8 +23,8 @@ export interface VendorChatOptions {
   keepThinking?: () => boolean;
   /** Unset: `keepThinking` decides, as before. */
   pastReasoning?: () => PastReasoning | undefined;
-  /** Steps `enhanced` keeps within a turn; defaults to `DEFAULT_TURN_WINDOW`. */
-  turnWindow?: () => number;
+  /** Steps `enhanced` keeps within a turn, by model; defaults to `DEFAULT_TURN_WINDOW`. */
+  turnWindow?: (model: string) => number;
   /** Receipt character budget `enhanced` fits the request to, by model; absent leaves receipts whole. */
   receiptBudget?: (model: string) => number;
   /** Whether the request asks the service for several tool calls in one response. */
@@ -118,7 +118,7 @@ export class VendorChat extends OpenAIHttpClient {
       : projectReasoning(messages, {
         mode,
         turnEndTools: DEFAULT_TURN_END_TOOLS,
-        turnWindow: this.opts.turnWindow?.() ?? DEFAULT_TURN_WINDOW,
+        turnWindow: this.opts.turnWindow?.(spec.model) ?? DEFAULT_TURN_WINDOW,
         receiptBudget: this.opts.receiptBudget?.(spec.model),
         synthetic,
       });

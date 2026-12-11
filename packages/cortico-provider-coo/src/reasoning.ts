@@ -27,6 +27,19 @@ export const DEFAULT_TURN_END_TOOLS: readonly string[] = ['end_turn'];
  */
 export const DEFAULT_TURN_WINDOW = 8;
 
+/**
+ * The `enhanced` width for a model window: a wider window keeps more steps, a smaller one fewer, so
+ * the kept reasoning stays a bounded part of the request. An endpoint's explicit `turnWindow`
+ * overrides this default; an unknown or unusable window falls back to `DEFAULT_TURN_WINDOW`.
+ */
+export function adaptiveTurnWindow(windowTokens: number | undefined): number {
+  if (windowTokens === undefined || !Number.isFinite(windowTokens) || windowTokens <= 0) return DEFAULT_TURN_WINDOW;
+  if (windowTokens >= 192_000) return 8;
+  if (windowTokens >= 96_000) return 6;
+  if (windowTokens >= 48_000) return 4;
+  return 2;
+}
+
 const NOT_EXECUTED: readonly string[] = [
   NOT_EXECUTED_BARRIER, NOT_EXECUTED_INCOMPLETE, NOT_EXECUTED_THREAD_ENDED,
   NOT_EXECUTED_STREAM_ABORTED, NOT_EXECUTED_INTERRUPTED, NOT_EXECUTED_LOOP_STOPPED,

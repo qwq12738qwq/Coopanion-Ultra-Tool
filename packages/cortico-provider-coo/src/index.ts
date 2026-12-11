@@ -34,7 +34,7 @@ import { vendorPrices } from './pricing.ts';
 import { VendorResponses, responsesAudioMime } from './responses.ts';
 import { cooText } from './strings.ts';
 import { plainRemote } from './address.ts';
-import { DEFAULT_TURN_WINDOW, PAST_REASONING_MODES, receiptBudgetFor, type PastReasoning } from './reasoning.ts';
+import { PAST_REASONING_MODES, adaptiveTurnWindow, receiptBudgetFor, type PastReasoning } from './reasoning.ts';
 import { PROTOCOLS, VENDORS, effortOf, locate, siteOf, vendorOf, vendorName, type Language as VendorLanguage, type Protocol } from './vendors.ts';
 
 /** vendors.ts spells out Cortico's `Language`; this stops compiling when the two differ. */
@@ -56,9 +56,9 @@ export interface CooOptions {
   /** How past reasoning is replayed. Unset: Core's `keepPastThinking` decides, as before. */
   pastReasoning?: PastReasoning;
   /**
-   * Steps of reasoning `enhanced` keeps within a turn; unset is `DEFAULT_TURN_WINDOW`. Approximate:
-   * one assistant response with tool calls is one step, and tool results between responses are not
-   * counted.
+   * Steps of reasoning `enhanced` keeps within a turn; unset adapts to the model's window
+   * (`adaptiveTurnWindow`), and an explicit value always wins. Approximate: one assistant response
+   * with tool calls is one step, and tool results between responses are not counted.
    */
   turnWindow?: number;
   /**
@@ -87,9 +87,13 @@ export const pastReasoningOf = (entry: LLMProviderEntry): PastReasoning | undefi
   return (PAST_REASONING_MODES as readonly unknown[]).includes(value) ? value as PastReasoning : undefined;
 };
 
-export const turnWindowOf = (entry: LLMProviderEntry): number => {
+/**
+ * The width for an endpoint: its explicit `turnWindow` when set, else the width the model's window
+ * adapts to. Without a window argument the adaptive default falls back to `DEFAULT_TURN_WINDOW`.
+ */
+export const turnWindowOf = (entry: LLMProviderEntry, windowTokens?: number): number => {
   const value: unknown = cooOptions(entry).turnWindow;
-  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : DEFAULT_TURN_WINDOW;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : adaptiveTurnWindow(windowTokens);
 };
 
 /** Whether the endpoint asks for parallel tool calls; anything but `true` leaves the field out. */
@@ -302,7 +306,7 @@ export const COO = {
           syntheticReasoning: vendor?.syntheticReasoning,
           pastReasoning: () => pastReasoningOf(current()),
           receiptBudget: (model) => receiptBudgetFor(stated(model) ?? catalog.contextWindow(model)),
-          turnWindow: () => turnWindowOf(current()),
+          turnWindow: (model) => turnWindowOf(current(), stated(model) ?? catalog.contextWindow(model)),
           parallelToolCalls: () => parallelToolCallsOf(current()),
         })
         : new VendorResponses({

@@ -732,6 +732,18 @@ describe('the pastReasoning setting', () => {
     expect(turnWindowOf(entry())).toBe(DEFAULT_TURN_WINDOW);
   });
 
+  it('lets an explicit turnWindow win over the model window, and adapts when unset', () => {
+    const explicit = entry({ options: { turnWindow: 4 } });
+    expect(turnWindowOf(explicit, 260_000)).toBe(4);
+    expect(turnWindowOf(explicit, 8_000)).toBe(4);
+    expect(turnWindowOf(entry(), 260_000)).toBe(8);
+    expect(turnWindowOf(entry(), 100_000)).toBe(6);
+    expect(turnWindowOf(entry(), 50_000)).toBe(4);
+    expect(turnWindowOf(entry(), 8_000)).toBe(2);
+    expect(turnWindowOf(entry())).toBe(DEFAULT_TURN_WINDOW);
+    expect(turnWindowOf(entry(), undefined)).toBe(DEFAULT_TURN_WINDOW);
+  });
+
   it('offers parallel tool calls, a boolean that is only sent when true', async () => {
     const group = COO.config('x', entry(), 'zh')[0]!;
     const property = group.schema.properties!['providers.x.options.parallelToolCalls'];
