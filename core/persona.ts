@@ -18,6 +18,9 @@
  * - After a handoff, the person's last request before the clear is injected again verbatim (`onHandoff`):
  *   in the note it can land in the earlier, reference-only stretch while the latest stretch holds only
  *   restart boilerplate, and Coo then ends the turn with the task unread.
+ * - A batch that did work (write/act calls) or received the person's message but said nothing back gets
+ *   one round of wake-up reminder at batch end (`onBatchEnd`, counted in `declareSessions`): the loop
+ *   ends a turn on any executed `end_turn`, so the reminder is the refusal that fits downstream.
  *
  * Cortico is staged at build time and the bots are not part of its module paths, so the base class is
  * passed in: the app loads it from the staged Cortico (`companion.ts`), the tests from vendor/cortico.
@@ -25,7 +28,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ContextHandoffResult, EventEnvelope, SessionOpeningReason, ToolDef, WorldLifecycleEvent } from 'cortico/core/types.ts';
+import type { ContextHandoffResult, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, WorldLifecycleEvent } from 'cortico/core/types.ts';
 import { readTextFile } from 'cortico/core/util.ts';
 import type { ContextRecord } from 'cortico/protocol/open-responses/context.ts';
 import { hasRole, textOf } from 'cortico/protocol/open-responses/context-helpers.ts';
@@ -188,11 +191,23 @@ export function lastUserInstruction(snapshot: readonly ContextRecord[]): string 
   return found;
 }
 
+/** 纯表达动作不计入干活:回个表情、安静控制本身就是社交回应,不必另行汇报。 */
+const EXPRESSION_ONLY = new Set(['pet_act', 'pet_quiet']);
+/** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
+const REPORT_NUDGE_LIMIT = 2;
+
 /** Coo's Persona class on `Base`, Cormini as the staged Cortico has it. */
 export function coopanionPersona(Base: typeof Cormini) {
   return class CoopanionPersona extends Base {
     /** Commits wait for the one before: Git's index takes one writer, and a turn often writes several files. */
     private commits: Promise<unknown> = Promise.resolve();
+    /** 本批的计数:干活(write|act 调用)、汇报(speak 调用)、是否收到过用户消息;批的开始清零。 */
+    private batchWork = 0;
+    private batchSpoke = 0;
+    private batchTask = false;
+    private batchOpen = false;
+    /** 连续零汇报批次里已追问的次数;汇报过或用户新开一批即清零。 */
+    private reportNudges = 0;
 
     private get git(): WorkspaceGit {
       return this.memory.git;
@@ -336,6 +351,69 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         'Never call a speaking tool with empty content; nothing would show. ',
         'To say something, put it straight into the call. If you have nothing to say this turn, call end_turn.',
       ];
+    }
+
+    /**
+     * 主 session 的工具包一层计数:按标签数本批 speak 与 write|act 调用(调用即计,成败不计),
+     * 供批末汇报门槛判断。计数按标签走,MCP 动态工具的标签由适配层得出,无需维护名单;
+     * 纯表达动作(pet_act/pet_quiet)不计入干活。
+     */
+    override declareSessions(): SessionDecl[] {
+      return super.declareSessions().map((decl) => decl.id === 'main' ? { ...decl, tools: () => this.countedTools(decl) } : decl);
+    }
+
+    private countedTools(decl: SessionDecl): ToolDef[] {
+      return decl.tools().map((def) => {
+        const handler = def.handler;
+        if (!handler) return def;
+        return {
+          ...def,
+          handler: async (args: Record<string, unknown>, ctx: ToolCallContext) => {
+            if (def.tags.includes('speak')) this.batchSpoke++;
+            else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
+            return handler(args, ctx);
+          },
+        };
+      });
+    }
+
+    override onDelivery(ctx: { events: EventEnvelope[] }): void {
+      const task = ctx.events.some((e) => e.type === 'desktop-pet.message');
+      if (!this.batchOpen) {
+        this.batchOpen = true;
+        this.batchWork = 0;
+        this.batchSpoke = 0;
+        this.batchTask = false;
+        if (task) this.reportNudges = 0;
+      }
+      if (task) this.batchTask = true;
+      super.onDelivery(ctx);
+    }
+
+    /**
+     * 批末汇报门槛:本批干过活(或收到用户消息)却没说过话,就注入一句提醒唤醒下一批——
+     * 循环按“endsTurn 已执行”结束本批, handler 返回失败拦不住,唤醒是下游能做的等效拒绝。
+     * 同一串里最多追问 REPORT_NUDGE_LIMIT 次;说过话即清零。
+     */
+    override onBatchEnd(): void {
+      super.onBatchEnd();
+      const work = this.batchWork;
+      const spoke = this.batchSpoke;
+      const task = this.batchTask;
+      this.batchOpen = false;
+      this.batchWork = 0;
+      this.batchSpoke = 0;
+      this.batchTask = false;
+      if (spoke > 0) this.reportNudges = 0;
+      if (!this.core || spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
+      if (work === 0 && !task) return;
+      this.reportNudges++;
+      this.core.injectInternal(
+        work > 0
+          ? `[system] This turn you made ${work} write/act tool call${work === 1 ? '' : 's'} but said nothing to the person. Call pet_say with a one-line report (done / stuck / next), then end the turn.`
+          : '[system] The person asked you something this turn and you said nothing back. Call pet_say to answer or report, then end the turn.',
+        'notice',
+      );
     }
 
     protected override softCapHint(): string | null {

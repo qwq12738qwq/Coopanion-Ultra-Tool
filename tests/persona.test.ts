@@ -316,3 +316,80 @@ describe('handoff 后注入用户最后一句要求', () => {
     expect(injected.some((t) => t.includes('last request before the clear'))).toBe(false);
   });
 });
+
+describe('批末汇报门槛', () => {
+  /** 带一个假 World(fake_say 发言、pet_act 纯表达)的 Persona 与注入记录。 */
+  function gatedPersona() {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
+    const bare = (name: string, tags: string[]) => ({
+      name, tags, description: '', parameters: { type: 'object', properties: {} },
+      handler: async () => 'ok',
+    });
+    const fakeWorld = { id: 'fake', tools: () => [bare('fake_say', ['speak']), bare('pet_act', ['act'])] };
+    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld] } as never);
+    const injected: string[] = [];
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: null, estTokens: 0, hardTokens: null, openingTokens: 0 }),
+      injectInternal: (text: string) => { injected.push(text); },
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => true,
+      log: { warn: () => {}, error: () => {} },
+    } as never);
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      p.declareSessions()[0]!.tools().find((t) => t.name === name)!.handler!(args, ctx);
+    const batch = async (acts: () => Promise<void>, events: unknown[] = []) => {
+      p.onDelivery({ events: events as never });
+      await acts();
+      p.onBatchEnd();
+    };
+    const reminders = () => injected.filter((t) => t.includes('pet_say'));
+    return { dir, p, injected, call, batch, reminders };
+  }
+
+  it('干了活没汇报,批末注入提醒', async () => {
+    const g = gatedPersona();
+    await g.batch(async () => { await g.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(g.reminders()).toHaveLength(1);
+    expect(g.reminders()[0]).toContain('write/act');
+  });
+
+  it('汇报过就不再提醒', async () => {
+    const g = gatedPersona();
+    await g.batch(async () => {
+      await g.call('write_file', { path: 'a.md', content: 'x' });
+      await g.call('fake_say', { script: 'done' });
+    });
+    expect(g.reminders()).toHaveLength(0);
+  });
+
+  it('只做纯表达动作不触发', async () => {
+    const g = gatedPersona();
+    await g.batch(async () => { await g.call('pet_act'); });
+    expect(g.reminders()).toHaveLength(0);
+  });
+
+  it('只读不触发,收到用户消息且没回答则触发', async () => {
+    const g = gatedPersona();
+    writeFileSync(join(g.dir, 'a.md'), 'x');
+    await g.batch(async () => { await g.call('read_file', { path: 'a.md' }); });
+    expect(g.reminders()).toHaveLength(0);
+    await g.batch(async () => { await g.call('read_file', { path: 'a.md' }); }, [{ type: 'desktop-pet.message' }]);
+    expect(g.reminders()).toHaveLength(1);
+    expect(g.reminders()[0]).toContain('said nothing back');
+  });
+
+  it('连续追问两次后放行,汇报过后重置', async () => {
+    const g = gatedPersona();
+    for (let k = 0; k < 3; k++) {
+      await g.batch(async () => { await g.call('write_file', { path: `f${k}.md`, content: 'x' }); });
+    }
+    expect(g.reminders()).toHaveLength(2);
+    await g.batch(async () => {
+      await g.call('write_file', { path: 'spoken.md', content: 'x' });
+      await g.call('fake_say', { script: 'done' });
+    });
+    await g.batch(async () => { await g.call('write_file', { path: 'again.md', content: 'x' }); });
+    expect(g.reminders()).toHaveLength(3);
+  });
+});
