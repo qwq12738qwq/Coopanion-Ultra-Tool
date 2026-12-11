@@ -49,7 +49,9 @@ type UserItem = Extract<ChatItem, { kind: 'user' }>;
 interface RunPhase { state: 'idle' | 'delivering' | 'model' | 'tools' | 'backoff' | 'handoff'; running: readonly string[]; retryAt?: string }
 
 const stepLabel = (name: string): string => STEP[name] ?? name;
-const shownSteps = (steps: readonly string[]): string[] => steps.filter((s) => s in STEP);
+/** 流程工具不进对话页的步行:结束本轮、控制台转发与事件帧在宠物窗也没有气泡。 */
+const HIDDEN_STEPS = new Set(['end_turn', 'console_send', 'external_event_frame']);
+export const shownSteps = (steps: readonly string[]): string[] => steps.filter((s) => !HIDDEN_STEPS.has(s));
 
 /** One folded row's title: a run of computer steps, one step by name, or a count. */
 function activityTitle(steps: readonly string[]): string {

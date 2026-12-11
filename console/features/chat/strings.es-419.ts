@@ -56,4 +56,7 @@ export const STEP: Partial<typeof stepEn> = {
   pet_cua_screenshot: 'Captura de pantalla', pet_cua_click: 'Clic', pet_cua_move: 'Mover el mouse', pet_cua_drag: 'Arrastrar', pet_cua_mouse_down: 'Presionar el botón del mouse', pet_cua_mouse_up: 'Soltar el botón del mouse', pet_cua_scroll: 'Desplazar', pet_cua_type: 'Escribir',
   pet_cua_key: 'Presionar teclas', pet_cua_windows: 'Ver ventanas', pet_cua_focus: 'Cambiar de ventana', pet_cua_wait: 'Esperar',
   pet_move_to: 'Caminar', pet_act: 'Moverse', pet_set: 'Ajustar la configuración', pet_quiet: 'Quedarse en silencio', pet_see_self: 'Revisar la apariencia',
+  read_file: 'Leer archivo', write_file: 'Escribir archivo', edit_file: 'Editar archivo', append_file: 'Agregar', delete_file: 'Eliminar archivo', move_file: 'Mover archivo',
+  list_files: 'Listar carpeta', glob_files: 'Buscar archivos', grep_files: 'Buscar en contenido', save_blob: 'Guardar adjunto',
+  mcp_register: 'Registrar servicio', mcp_unregister: 'Dar de baja servicio', mcp_list: 'Listar servicios', mcp_call: 'Llamar servicio',
 };

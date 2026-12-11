@@ -56,4 +56,7 @@ export const STEP: Partial<typeof stepEn> = {
   pet_cua_screenshot: 'スクリーンショット', pet_cua_click: 'クリック', pet_cua_move: 'マウス移動', pet_cua_drag: 'ドラッグ', pet_cua_mouse_down: 'マウスボタン押下', pet_cua_mouse_up: 'マウスボタン解放', pet_cua_scroll: 'スクロール', pet_cua_type: '入力',
   pet_cua_key: 'キー入力', pet_cua_windows: 'ウィンドウ一覧', pet_cua_focus: 'ウィンドウ切り替え', pet_cua_wait: '待機',
   pet_move_to: '歩く', pet_act: '動作', pet_set: '設定を調整', pet_quiet: 'しばらく静かにする', pet_see_self: '姿を確認',
+  read_file: 'ファイルを読む', write_file: 'ファイルに書く', edit_file: 'ファイルを編集', append_file: '末尾に追加', delete_file: 'ファイルを削除', move_file: 'ファイルを移動',
+  list_files: 'フォルダを見る', glob_files: 'ファイルを探す', grep_files: '内容を検索', save_blob: '添付を保存',
+  mcp_register: 'サービス登録', mcp_unregister: '登録解除', mcp_list: 'サービス一覧', mcp_call: 'サービス呼び出し',
 };

@@ -56,4 +56,7 @@ export const STEP: Partial<typeof stepEn> = {
   pet_cua_screenshot: '截圖', pet_cua_click: '點選', pet_cua_move: '移動滑鼠', pet_cua_drag: '拖曳', pet_cua_mouse_down: '按下滑鼠', pet_cua_mouse_up: '放開滑鼠', pet_cua_scroll: '捲動', pet_cua_type: '打字',
   pet_cua_key: '按鍵', pet_cua_windows: '查看視窗', pet_cua_focus: '切換視窗', pet_cua_wait: '等待',
   pet_move_to: '走動', pet_act: '做動作', pet_set: '調整設定', pet_quiet: '安靜一會兒', pet_see_self: '檢視形象',
+  read_file: '讀取檔案', write_file: '寫入檔案', edit_file: '編輯檔案', append_file: '附加內容', delete_file: '刪除檔案', move_file: '移動檔案',
+  list_files: '查看目錄', glob_files: '查找檔案', grep_files: '搜尋內容', save_blob: '儲存附件',
+  mcp_register: '註冊服務', mcp_unregister: '註銷服務', mcp_list: '查看服務', mcp_call: '呼叫服務',
 };

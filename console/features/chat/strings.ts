@@ -121,12 +121,18 @@ const stepZh = {
   pet_cua_screenshot: '截屏', pet_cua_click: '点击', pet_cua_move: '移动鼠标', pet_cua_drag: '拖动', pet_cua_mouse_down: '按下鼠标', pet_cua_mouse_up: '松开鼠标', pet_cua_scroll: '滚动', pet_cua_type: '打字',
   pet_cua_key: '按键', pet_cua_windows: '查看窗口', pet_cua_focus: '切换窗口', pet_cua_wait: '等待',
   pet_move_to: '走动', pet_act: '做动作', pet_set: '调整设置', pet_quiet: '安静一会儿', pet_see_self: '查看形象',
+  read_file: '读取文件', write_file: '写入文件', edit_file: '编辑文件', append_file: '追加内容', delete_file: '删除文件', move_file: '移动文件',
+  list_files: '查看目录', glob_files: '查找文件', grep_files: '搜索内容', save_blob: '保存附件',
+  mcp_register: '注册服务', mcp_unregister: '注销服务', mcp_list: '查看服务', mcp_call: '调用服务',
 };
 
 export const stepEn: typeof stepZh = {
   pet_cua_screenshot: 'Screenshot', pet_cua_click: 'Click', pet_cua_move: 'Move the mouse', pet_cua_drag: 'Drag', pet_cua_mouse_down: 'Press the mouse button', pet_cua_mouse_up: 'Release the mouse button', pet_cua_scroll: 'Scroll', pet_cua_type: 'Type',
   pet_cua_key: 'Press keys', pet_cua_windows: 'List windows', pet_cua_focus: 'Switch window', pet_cua_wait: 'Wait',
   pet_move_to: 'Walk', pet_act: 'Move about', pet_set: 'Adjust settings', pet_quiet: 'Keep quiet', pet_see_self: 'Check appearance',
+  read_file: 'Read file', write_file: 'Write file', edit_file: 'Edit file', append_file: 'Append', delete_file: 'Delete file', move_file: 'Move file',
+  list_files: 'List directory', glob_files: 'Find files', grep_files: 'Search content', save_blob: 'Save attachment',
+  mcp_register: 'Register service', mcp_unregister: 'Unregister service', mcp_list: 'List services', mcp_call: 'Call service',
 };
 
 /** What the person reads for a tool's name. Tools not named here (the Persona's notes and turn control, other Worlds') stay on the Console page of the advanced mode. */
