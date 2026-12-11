@@ -427,3 +427,70 @@ describe('批末汇报门槛', () => {
     expect(g.reminders()).toHaveLength(3);
   });
 });
+
+describe('小窗口会话层回执截断', () => {
+  /** 带假 World 的 Persona:fake_write 回 ToolOutcome 形态回执,fake_text 回纯字符串;窗口经 context 注入现读。 */
+  function receiptPersona(maxTokens: number) {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
+    const tool = (name: string, handler: (args: Record<string, unknown>) => Promise<unknown>) => ({
+      name, tags: ['write'], description: '', parameters: { type: 'object', properties: {} }, handler,
+    });
+    const fakeWorld = {
+      id: 'fake',
+      tools: () => [
+        tool('fake_write', async (args) => ({ text: String(args.text ?? 'a'.repeat(Number(args.chars ?? 9000))), failed: true, blobs: [] })),
+        tool('fake_text', async (args) => 'a'.repeat(Number(args.chars ?? 9000))),
+      ],
+    };
+    const p = new CoopanionPersona({
+      memoryDir: dir, worlds: [fakeWorld],
+      context: () => ({ ...CORMINI_CONTEXT_DEFAULTS, maxTokens }),
+    } as never);
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      p.declareSessions()[0]!.tools().find((t) => t.name === name)!.handler!(args, ctx);
+    return { dir, p, call };
+  }
+
+  const capOf = (maxTokens: number) => Math.max(1500, Math.min(8000, Math.floor(maxTokens * 3 * 0.75 / 16)));
+  const outcomeOf = (out: unknown) => out as { text: string; failed?: boolean; blobs?: unknown[] };
+
+  it('小窗口(50000)截断超限回执:头3/4加标记加尾1/4,其余字段不变,落盘全文不变', async () => {
+    const { dir, call } = receiptPersona(50_000);
+    const content = 'b'.repeat(9000);
+    expect(await call('write_file', { path: 'big.md', content })).toBe('[written] big.md');
+    expect(readFileSync(join(dir, 'big.md'), 'utf8')).toBe(content);
+
+    const cap = capOf(50_000);
+    const source = `${'H'.repeat(4500)}${'M'.repeat(500)}${'T'.repeat(4000)}`;
+    const out = outcomeOf(await call('fake_write', { text: source }));
+    const head = Math.floor(cap * 3 / 4);
+    const marker = out.text.match(/…\[truncated[^\]]*\]/)?.[0];
+    expect(marker).toBeTruthy();
+    expect(out.text.startsWith(source.slice(0, head))).toBe(true);
+    expect(out.text.endsWith(source.slice(source.length - (cap - head)))).toBe(true);
+    expect(out.text).toContain(`truncated ${source.length - cap} of ${source.length} chars`);
+    expect(out.text.length).toBe(cap + marker!.length);
+    expect(out.failed).toBe(true);
+    expect(out.blobs).toEqual([]);
+  });
+
+  it('大窗口(260000)同等回执逐字节不变', async () => {
+    const { call } = receiptPersona(260_000);
+    const source = 'a'.repeat(9000);
+    const out = outcomeOf(await call('fake_write', { text: source }));
+    expect(out.text).toBe(source);
+    expect(out.failed).toBe(true);
+  });
+
+  it('未超上限的回执不变(小窗口短文本)', async () => {
+    const { call } = receiptPersona(50_000);
+    const out = outcomeOf(await call('fake_write', { text: 'short receipt' }));
+    expect(out.text).toBe('short receipt');
+    expect(out.failed).toBe(true);
+  });
+
+  it('纯字符串回执不动(小窗口长文本)', async () => {
+    const { call } = receiptPersona(50_000);
+    expect(await call('fake_text', { chars: 9000 })).toBe('a'.repeat(9000));
+  });
+});

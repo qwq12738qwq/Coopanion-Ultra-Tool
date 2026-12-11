@@ -28,7 +28,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ContextHandoffResult, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, WorldLifecycleEvent } from 'cortico/core/types.ts';
+import type { ContextHandoffResult, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, ToolOutcome, WorldLifecycleEvent } from 'cortico/core/types.ts';
 import { readTextFile } from 'cortico/core/util.ts';
 import type { ContextRecord } from 'cortico/protocol/open-responses/context.ts';
 import { hasRole, textOf } from 'cortico/protocol/open-responses/context-helpers.ts';
@@ -199,6 +199,24 @@ const EXPRESSION_ONLY = new Set(['pet_act', 'pet_quiet']);
 const HANDOFF_KEEP = 3;
 /** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
 const REPORT_NUDGE_LIMIT = 2;
+/** 会话层回执截断只对不高于这个阶段预算(令牌)的窗口启用。 */
+const RECEIPT_TRUNCATE_MAX_TOKENS = 80_000;
+
+/**
+ * 单条回执的字符上限:`clamp(floor(maxTokens × 3 × 0.75 / 16), 1500, 8000)`。×3 字符/令牌与
+ * 0.75 预留和 provider 回执预算同口径,/16 按约 16 条大回执分摊;这是启发式边界,不是精确预算。
+ */
+function receiptCapChars(maxTokens: number): number {
+  return Math.max(1500, Math.min(8000, Math.floor(maxTokens * 3 * 0.75 / 16)));
+}
+
+/** 头 3/4 加标记加尾 1/4;标记写省略数与重取指引,给模型看。 */
+function truncateReceiptText(text: string, cap: number): string {
+  const head = Math.floor(cap * 3 / 4);
+  const tail = cap - head;
+  const omitted = text.length - cap;
+  return `${text.slice(0, head)}…[truncated ${omitted} of ${text.length} chars; call again with a narrower query or page for the rest]${text.slice(text.length - tail)}`;
+}
 
 /** Coo's Persona class on `Base`, Cormini as the staged Cortico has it. */
 export function coopanionPersona(Base: typeof Cormini) {
@@ -401,12 +419,28 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         return {
           ...def,
           handler: async (args: Record<string, unknown>, ctx: ToolCallContext) => {
+            // 先计数后截断:计数按调用计(成败与回执长短无关),截断只改存进会话的回执文本。
             if (def.tags.includes('speak')) this.batchSpoke++;
             else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
-            return handler(args, ctx);
+            return this.sessionReceipt(await handler(args, ctx));
           },
         };
       });
+    }
+
+    /**
+     * 小窗口的会话层回执截断:回执在进入会话前从源头截短,会话估算便与请求真实消耗对齐;
+     * 与 provider 的投影截断叠加时,已截断的回执在投影层通常不再超限。纯字符串回执不动,
+     * 截断只改 `text`,其余字段(`failed`、`blobs` 等)经展开原样保留。
+     */
+    private sessionReceipt(out: string | ToolOutcome): string | ToolOutcome {
+      if (typeof out === 'string') return out;
+      const { maxTokens } = this.context();
+      if (!Number.isFinite(maxTokens) || maxTokens <= 0 || maxTokens > RECEIPT_TRUNCATE_MAX_TOKENS) return out;
+      const cap = receiptCapChars(maxTokens);
+      return typeof out.text === 'string' && out.text.length > cap
+        ? { ...out, text: truncateReceiptText(out.text, cap) }
+        : out;
     }
 
     override onDelivery(ctx: { events: EventEnvelope[] }): void {
