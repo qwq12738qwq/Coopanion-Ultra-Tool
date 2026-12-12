@@ -1699,11 +1699,12 @@ function drawStatus(next, pop) {
   bubble.hidden = false;
   if (pop) { bubble.classList.remove('pop'); void bubble.offsetWidth; bubble.classList.add('pop'); }
 }
-/** The status's words around the seconds left: a countdown shows the whole seconds left to `endsAt`, and nothing once they run out. */
+/** The status's words around the seconds left: a countdown shows the whole seconds left to `endsAt`, and nothing once they run out. A think with no words of its own reads `status.thinking`. */
 function statusParts(s) {
   const seconds = s.endsAt === undefined ? 0 : Math.ceil((s.endsAt - Date.now()) / 1000);
+  const head = s.text + (s.endsAt === undefined && s.detail ? ` · ${s.detail}` : '');
   return {
-    head: s.text + (s.endsAt === undefined && s.detail ? ` · ${s.detail}` : ''),
+    head: s.kind === 'think' && !head ? t('status.thinking') : head,
     left: seconds > 0 ? ` · ${t('status.seconds', { seconds })}` : '',
     tail: s.count > 1 ? t('status.more', { others: s.count - 1 }) : '',
   };
@@ -1737,8 +1738,8 @@ function stepStatus() {
 }
 
 /* ---------- MCP 服务调用的生命周期条目：开始常驻，结束状态留 4 秒，最多 3 条 ---------- */
-const MCP_MAX = 3, MCP_DONE_MS = 4000, MCP_FADE_MS = 180;
-/** seq → 条目；结束帧重置 4 秒计时，到期淡出移除，被上限淘汰时立即移除。 */
+const MCP_MAX = 3, MCP_DONE_MS = 4000, MCP_FADE_MS = 180, MCP_MIN_SHOW_MS = 600;
+/** seq → 条目；调用态至少展示 MCP_MIN_SHOW_MS（转满一圈）才切结束态，4 秒计时从结束态呈现起算，到期淡出移除，被上限淘汰时立即移除。 */
 const mcpCalls = new Map();
 function onMcpCall(m) {
   if (!Number.isFinite(m.seq) || (m.state !== 'start' && m.state !== 'done' && m.state !== 'fail')) return;
@@ -1746,12 +1747,15 @@ function onMcpCall(m) {
   if (!entry) {
     const el = document.createElement('div');
     el.className = 'mcp-chip';
+    const iconEl = document.createElement('span');
+    iconEl.className = 'mcp-chip-icon';
+    iconEl.setAttribute('aria-hidden', 'true');
     const nameEl = document.createElement('span');
     nameEl.className = 'mcp-chip-name';
     const stateEl = document.createElement('span');
     stateEl.className = 'mcp-chip-state';
-    el.append(nameEl, stateEl);
-    entry = { seq: m.seq, service: '', tool: '', state: 'start', el, nameEl, stateEl, timer: null, fadeTimer: null };
+    el.append(iconEl, nameEl, stateEl);
+    entry = { seq: m.seq, service: '', tool: '', state: 'start', shown: 'start', shownAt: Date.now(), el, nameEl, stateEl, timer: null, fadeTimer: null, endTimer: null };
     mcpCalls.set(m.seq, entry);
     mcpPanel.append(el);
   }
@@ -1759,19 +1763,39 @@ function onMcpCall(m) {
   if (typeof m.tool === 'string' && m.tool) entry.tool = m.tool;
   entry.state = m.state;
   if (entry.fadeTimer) { clearTimeout(entry.fadeTimer); entry.fadeTimer = null; entry.el.classList.remove('fading'); }
-  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
-  if (m.state !== 'start') entry.timer = setTimeout(() => dropMcpCall(entry, true), MCP_DONE_MS);
+  clearMcpTimers(entry);
+  if (m.state === 'start') {
+    if (entry.shown !== 'start') { entry.shown = 'start'; entry.shownAt = Date.now(); }
+  } else if (entry.shown === 'start') {
+    const delay = Math.max(0, entry.shownAt + MCP_MIN_SHOW_MS - Date.now());
+    if (delay === 0) finishMcpCall(entry);
+    else entry.endTimer = setTimeout(() => finishMcpCall(entry), delay);
+  } else {
+    entry.timer = setTimeout(() => dropMcpCall(entry, true), MCP_DONE_MS);
+  }
   paintMcpCall(entry);
   trimMcpCalls();
   syncMcpPanel();
 }
+/** 结束态真正呈现时才起 4 秒移除计时。 */
+function finishMcpCall(entry) {
+  entry.endTimer = null;
+  entry.shown = entry.state;
+  entry.timer = setTimeout(() => dropMcpCall(entry, true), MCP_DONE_MS);
+  paintMcpCall(entry);
+}
+function clearMcpTimers(entry) {
+  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  if (entry.endTimer) { clearTimeout(entry.endTimer); entry.endTimer = null; }
+}
 function paintMcpCall(entry) {
-  entry.el.classList.toggle('fail', entry.state === 'fail');
+  entry.el.classList.toggle('fail', entry.shown === 'fail');
+  entry.el.classList.toggle('done', entry.shown === 'done');
   entry.nameEl.textContent = `${entry.service} · ${entry.tool}`;
-  entry.stateEl.textContent = t(entry.state === 'start' ? 'mcp.calling' : entry.state === 'done' ? 'mcp.done' : 'mcp.failed');
+  entry.stateEl.textContent = t(entry.shown === 'start' ? 'mcp.calling' : entry.shown === 'done' ? 'mcp.done' : 'mcp.failed');
 }
 function dropMcpCall(entry, fade) {
-  if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+  clearMcpTimers(entry);
   if (entry.fadeTimer) { clearTimeout(entry.fadeTimer); entry.fadeTimer = null; }
   if (fade) {
     entry.el.classList.add('fading');
@@ -1786,7 +1810,7 @@ function dropMcpCall(entry, fade) {
 function trimMcpCalls() {
   while (mcpCalls.size > MCP_MAX) {
     const entries = [...mcpCalls.values()];
-    dropMcpCall(entries.find((e) => e.state !== 'start') ?? entries[0], false);
+    dropMcpCall(entries.find((e) => e.shown !== 'start') ?? entries[0], false);
   }
 }
 function syncMcpPanel() { mcpPanel.hidden = mcpCalls.size === 0; }

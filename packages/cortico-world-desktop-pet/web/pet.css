@@ -124,12 +124,8 @@ body.desk .floor{display:none}
 .status-icon{display:flex; flex:none; color:color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink))}
 .status-icon svg{width:calc(14px * var(--bubble-font, 1)); height:calc(14px * var(--bubble-font, 1)); overflow:visible}
 .status[data-kind="think"]{justify-content:center}
-.status[data-kind="think"] .status-text{display:none}
-.status[data-kind="think"] .status-icon svg{width:calc(24px * var(--bubble-font, 1))}
+.status[data-kind="think"] .status-icon svg{width:calc(24px * var(--bubble-font, 1)); height:calc(24px * var(--bubble-font, 1)); animation:spin 4s linear infinite}
 .status-icon svg, .status-icon svg *{transform-box:fill-box; transform-origin:center}
-.status[data-kind="think"] circle{animation:status-think 1.3s ease-in-out infinite}
-.status[data-kind="think"] circle:nth-child(2){animation-delay:.16s}
-.status[data-kind="think"] circle:nth-child(3){animation-delay:.32s}
 .status .scan{animation:status-read 1.8s ease-in-out infinite}
 .status .flap{transform-origin:center bottom; animation:status-browse 1.6s ease-in-out infinite}
 .status[data-kind="search"] svg{animation:status-search 2s linear infinite}
@@ -143,7 +139,6 @@ body.desk .floor{display:none}
 .status[data-kind="wait"] svg{animation:status-wait 2.8s ease-in-out infinite}
 .status[data-kind="alarm"] svg{animation:status-alarm 1.8s ease-in-out infinite}
 .status[data-kind="work"] svg{animation:spin 4s linear infinite}
-@keyframes status-think{0%,60%,100%{transform:none; opacity:.45} 30%{transform:translateY(-3px); opacity:1}}
 @keyframes status-read{0%,100%{transform:translateY(0); opacity:.5} 70%{transform:translateY(6px); opacity:1}}
 @keyframes status-browse{50%{transform:scaleY(.72) skewX(-8deg)}}
 @keyframes status-search{0%,100%{transform:translate(-1px,0)} 25%{transform:translate(0,-1px)} 50%{transform:translate(1px,0)} 75%{transform:translate(0,1px)}}
@@ -177,11 +172,27 @@ body.desk .floor{display:none}
 }
 .mcp-chip.fail{border-color:var(--anger)}
 .mcp-chip.fading{opacity:0}
+/* 图标位:调用中 `--warn` 环段转动一圈 0.6s;完成时绿环(同 `.status-icon` 的取色)里打勾;失败隐藏,红边框已表明状态 */
+.mcp-chip-icon{
+  flex:none; align-self:center; position:relative;
+  width:calc(14px * var(--bubble-font, 1)); height:calc(14px * var(--bubble-font, 1));
+  border-radius:50%; border:2px solid color-mix(in srgb, var(--warn) 30%, transparent); border-top-color:var(--warn);
+  animation:spin .6s linear infinite;
+}
+.mcp-chip.done .mcp-chip-icon{animation:none; border-color:color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink))}
+.mcp-chip.done .mcp-chip-icon::after{
+  content:""; position:absolute; left:50%; top:50%;
+  width:calc(4px * var(--bubble-font, 1)); height:calc(7px * var(--bubble-font, 1));
+  border:solid color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink));
+  border-width:0 calc(2px * var(--bubble-font, 1)) calc(2px * var(--bubble-font, 1)) 0;
+  transform:translate(-50%, -58%) rotate(45deg);
+}
+.mcp-chip.fail .mcp-chip-icon{display:none}
 .mcp-chip-name{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .mcp-chip-state{flex:none; color:var(--muted)}
 .mcp-chip.fail .mcp-chip-state{color:var(--text); font-weight:600}
 @keyframes mcp-in{from{opacity:0}}
-:where(:root[data-motion="low"]) {.mcp-chip{animation:none; transition:none}}
+:where(:root[data-motion="low"]) {.mcp-chip{animation:none; transition:none} .mcp-chip-icon{animation:none}}
 
 /* bubbles; the min-width keeps an empty one (its line not typed yet) wide enough for the tail to sit on its bottom edge.
    --bubble-size scales the frame (widths, padding, corners, tail) and --bubble-font the text and the icons on its lines, both
@@ -672,13 +683,10 @@ body.desk .floor{display:none}
   .w-item { transition-timing-function: var(--motion-return); }
 }
 /* low: everything outside the figure lands at once (the figure runs in its own frame); bubbles only fade in; what says
-   something is under way keeps going: the thinking dots, the waiting hourglass, a dialog's progress bar, a held button's ring */
+   something is under way keeps going: the waiting hourglass, a dialog's progress bar, a held button's ring */
 :where(:root[data-motion="low"]) {
   &, *:not(.figure-layer *), *:not(.figure-layer *)::before, *:not(.figure-layer *)::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .001ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
   .bubble.pop, .bubble.status.pop { animation: hint-in var(--motion-fast) ease-out !important; }
-  .status[data-kind="think"] circle { animation-name: status-think !important; animation-duration: 1.3s !important; animation-timing-function: ease-in-out !important; animation-iteration-count: infinite !important; }
-  .status[data-kind="think"] circle:nth-child(2) { animation-delay: .16s !important; }
-  .status[data-kind="think"] circle:nth-child(3) { animation-delay: .32s !important; }
   .status[data-kind="wait"] svg { animation-name: status-wait !important; animation-duration: 2.8s !important; animation-timing-function: ease-in-out !important; animation-iteration-count: infinite !important; }
   .d-bar.wait i { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
   .tool.holding::after { animation-duration: var(--hold, .5s) !important; }
