@@ -810,3 +810,114 @@ describe('todo.md 任务账本自动续跑', () => {
     expect(note).toContain('book the venue');
   });
 });
+
+describe('特权旁路 fork', () => {
+  interface ForkCall { id: string; messages: unknown; tools: ToolDef[]; stopWhen?: () => boolean }
+
+  /** 带假 World(speak/write/act 三类工具)与可控 spawnFork/sessionInfo 的 Persona:特权事件命中时应起 notice fork。 */
+  function forkPersona() {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
+    const roles: string[] = [];
+    const tool = (name: string, tags: string[], handler: (args: Record<string, unknown>, c: { role: string }) => Promise<string> = async () => 'ok') => ({
+      name, tags, description: '', parameters: { type: 'object', properties: {} }, handler,
+    });
+    const fakeWorld = {
+      id: 'fake',
+      tools: () => [
+        tool('fake_say', ['speak'], async (_args, c) => { roles.push(c.role); return 'ok'; }),
+        tool('fake_write', ['write']),
+        tool('fake_act', ['act']),
+        tool('fake_read', ['read']),
+      ],
+    };
+    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld] } as never);
+    const injected: string[] = [];
+    const forks: ForkCall[] = [];
+    const snapshot = [{ stub: 'main-snapshot' }] as never;
+    let currentSnapshot: unknown = snapshot;
+    let release: (() => void) | null = null;
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: currentSnapshot, estTokens: 0, hardTokens: null, openingTokens: 0 }),
+      injectInternal: (text: string) => { injected.push(text); },
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => true,
+      spawnFork: (opts: ForkCall) => {
+        forks.push(opts);
+        return new Promise<string>((resolve) => { release = () => resolve(''); });
+      },
+      log: { warn: () => {}, error: () => {} },
+    } as never);
+    const deliver = (events: unknown[]) => p.onDelivery({ events: events as never });
+    const alarmEvent = { type: 'coopanion.alarm', origin: 'internal', text: '[alarm] due' };
+    const flushFork = async () => { release?.(); release = null; await new Promise((r) => setTimeout(r, 0)); };
+    return {
+      dir, p, injected, forks, roles, deliver, alarmEvent, flushFork, snapshot,
+      setSnapshot: (value: unknown) => { currentSnapshot = value; },
+    };
+  }
+
+  it('notice 声明:临时 session、短轮限、无输出旁路,工具只含 speak/只读/end_turn', () => {
+    const f = forkPersona();
+    const decl = f.p.declareSessions().find((d) => d.id === 'notice')!;
+    expect(decl).toBeTruthy();
+    expect(decl.persistent).toBe(false);
+    expect(decl.receivesEvents).toBe(false);
+    expect(decl.rounds()).toMatchObject({ soft: 1, hard: 3 });
+    expect(decl.outputTap).toBeUndefined();
+    const names = decl.tools().map((t) => t.name);
+    for (const name of ['fake_say', 'read_file', 'list_files', 'glob_files', 'grep_files', 'end_turn']) expect(names).toContain(name);
+    for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read']) expect(names).not.toContain(name);
+  });
+
+  it('提醒事件 → 起 notice fork(快照直传、过滤工具)并注入旁路注记', () => {
+    const f = forkPersona();
+    f.deliver([f.alarmEvent]);
+    expect(f.forks).toHaveLength(1);
+    expect(f.forks[0]!.id).toBe('notice');
+    expect(f.forks[0]!.messages).toBe(f.snapshot);
+    const names = f.forks[0]!.tools.map((t) => t.name);
+    expect(names).toContain('fake_say');
+    expect(names).not.toContain('write_file');
+    expect(f.injected.some((t) => t.includes('side fork'))).toBe(true);
+  });
+
+  it('带 priority meta 的插话 → 叉;无标记普通消息 → 不叉', () => {
+    const f = forkPersona();
+    f.deliver([{ type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:00:00+08:00', text: 'hi' }]);
+    expect(f.forks).toHaveLength(0);
+    f.deliver([{ type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:01:00+08:00', meta: { priority: true }, text: 'urgent' }]);
+    expect(f.forks).toHaveLength(1);
+    expect(f.forks[0]!.id).toBe('notice');
+  });
+
+  it('fork 在途时优先事件不重复叉,结束后可再叉', async () => {
+    const f = forkPersona();
+    f.deliver([f.alarmEvent]);
+    f.deliver([f.alarmEvent]);
+    expect(f.forks).toHaveLength(1);
+    await f.flushFork();
+    f.deliver([f.alarmEvent]);
+    expect(f.forks).toHaveLength(2);
+  });
+
+  it('快照为 null 时不叉、不注记、不抛', () => {
+    const f = forkPersona();
+    f.setSnapshot(null);
+    expect(() => f.deliver([f.alarmEvent])).not.toThrow();
+    expect(f.forks).toHaveLength(0);
+    expect(f.injected.some((t) => t.includes('side fork'))).toBe(false);
+  });
+
+  it('fork 内 speak 执行后 stopWhen 为 true 且 ctx.role 为 notice,主批计数不受污染', async () => {
+    const f = forkPersona();
+    f.deliver([f.alarmEvent]);
+    const opts = f.forks[0]!;
+    expect(opts.stopWhen?.()).toBe(false);
+    const say = opts.tools.find((t) => t.name === 'fake_say')!;
+    await say.handler({}, { role: 'notice' } as never);
+    expect(f.roles).toEqual(['notice']);
+    expect(opts.stopWhen?.()).toBe(true);
+    expect((f.p as unknown as { batchSpoke: number }).batchSpoke).toBe(0);
+  });
+});

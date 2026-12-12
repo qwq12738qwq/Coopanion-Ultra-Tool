@@ -242,6 +242,14 @@ const TODO_BULLET = /^(\s*)[-*]\s/;
 const TODO_OPEN = /^\s*[-*]\s+\[\s\]/;
 /** 条目被标记为阻塞的记号:暂停符,或 blocked: 说明。 */
 const TODO_BLOCKED = /⏸|blocked:/i;
+/** 优先事件类型清单:当前只列提醒一种——notice.ts 到期注入的 coopanion.alarm 事件类型。 */
+const PRIVILEGE_EVENT_TYPES: readonly string[] = ['coopanion.alarm'];
+/** 插话事件类型;envelope.meta.priority===true 时同为优先事件(meta 路径见 EventEnvelope.meta)。 */
+const PRIVILEGE_MESSAGE_TYPE = 'desktop-pet.message';
+/** 特权旁路 fork 的 session id;fork 工具执行上下文 role 即此值,世界侧据此认来源。 */
+const NOTICE_SESSION = 'notice';
+/** 旁路 fork 允许的内存只读工具(按名)。 */
+const NOTICE_READ_TOOLS: ReadonlySet<string> = new Set(['read_file', 'list_files', 'glob_files', 'grep_files']);
 /** 遗留分段的标题判定。 */
 const TODO_COMPLETED_HEADING = /已完成|completed|\bdone\b/i;
 
@@ -304,6 +312,12 @@ export function coopanionPersona(Base: typeof Cormini) {
     private resumeFingerprint: string | null = null;
     /** 本批账本守卫是否已拒过一次 end_turn;批的开始清零。 */
     private ledgerGuardUsed = false;
+    /** 特权旁路 fork 是否在途(单飞:在途期间新优先事件不再叉);fork 结束清零。 */
+    private noticeForkInFlight = false;
+    /** 本轮旁路 fork 是否已用 speak 工具说过话;fork 启动清零,stopWhen 读它。 */
+    private noticeSpoke = false;
+    /** 主声明捕获的原始工具源(未过计数包装),notice 声明与启动叉共用。 */
+    private mainToolsSource: (() => ToolDef[]) | null = null;
 
     private get git(): WorkspaceGit {
       return this.memory.git;
@@ -543,9 +557,54 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       for (const decl of decls) {
         if (decl.id !== 'main') continue;
         const tools = decl.tools;
+        this.mainToolsSource = tools;
         decl.tools = () => this.countedTools(tools);
       }
+      // 特权旁路 fork 的临时声明:工具从捕获的原始源过滤(不走计数包装),只发言+只读。
+      decls.push({
+        id: NOTICE_SESSION,
+        label: NOTICE_SESSION,
+        rounds: () => ({ soft: 1, hard: 3 }),
+        persistent: false,
+        receivesEvents: false,
+        tools: () => this.forkTools(this.mainToolsSource!),
+      });
       return decls;
+    }
+
+    /**
+     * glob_files 的 glob_pattern 与 grep_files 的 pattern 是同一概念的两种名字(上游声明不一致),
+     * 模型常按另一边传参被空值校验挡下;下游归一化兜底,上游声明不动。主声明与旁路 fork 共用。
+     */
+    private normalizeToolArgs(def: ToolDef, args: Record<string, unknown>): Record<string, unknown> {
+      if (def.name === 'glob_files' && typeof args.pattern === 'string' && args.pattern && !(typeof args.glob_pattern === 'string' && args.glob_pattern)) {
+        return { ...args, glob_pattern: args.pattern };
+      }
+      if (def.name === 'grep_files' && typeof args.glob_pattern === 'string' && args.glob_pattern && !(typeof args.pattern === 'string' && args.pattern)) {
+        return { ...args, pattern: args.glob_pattern };
+      }
+      return args;
+    }
+
+    /**
+     * 特权旁路 fork 的工具集:从原始工具源取 speak 工具、四只读内存工具与 endsTurn 定义,
+     * 不过计数包装(fork 发言不计入主批 batchSpoke/batchCalls),保留别名归一与会话层回执截断;
+     * speak 调用在此置位 noticeSpoke,供该 fork 的 stopWhen 收尾。
+     */
+    private forkTools(source: () => ToolDef[]): ToolDef[] {
+      return source()
+        .filter((def) => def.tags.includes('speak') || NOTICE_READ_TOOLS.has(def.name) || def.endsTurn === true)
+        .map((def) => {
+          const handler = def.handler;
+          if (!handler) return def;
+          return {
+            ...def,
+            handler: async (args: Record<string, unknown>, ctx: ToolCallContext) => {
+              if (def.tags.includes('speak')) this.noticeSpoke = true;
+              return this.sessionReceipt(await handler(this.normalizeToolArgs(def, args), ctx));
+            },
+          };
+        });
     }
 
     private countedTools(tools: () => ToolDef[]): ToolDef[] {
@@ -559,13 +618,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             if (def.tags.includes('speak')) this.batchSpoke++;
             else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
             if (!def.endsTurn) this.batchCalls++;
-            // glob_files 的 glob_pattern 与 grep_files 的 pattern 是同一概念的两种名字(上游声明不一致),
-            // 模型常按另一边传参被空值校验挡下;下游归一化兜底,上游声明不动。
-            if (def.name === 'glob_files' && typeof args.pattern === 'string' && args.pattern && !(typeof args.glob_pattern === 'string' && args.glob_pattern)) {
-              args = { ...args, glob_pattern: args.pattern };
-            } else if (def.name === 'grep_files' && typeof args.glob_pattern === 'string' && args.glob_pattern && !(typeof args.pattern === 'string' && args.pattern)) {
-              args = { ...args, pattern: args.glob_pattern };
-            }
+            args = this.normalizeToolArgs(def, args);
             // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
             // 会留在会话里,下一批(门槛唤醒)模型能看到拒绝理由再补 pet_say。
             if (def.endsTurn && this.batchSpoke === 0 && (this.batchWork > 0 || this.batchTask || this.nudgePending)) {
@@ -613,6 +666,43 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       }
       if (task) this.batchTask = true;
       super.onDelivery(ctx);
+      this.maybeForkPrivilege(ctx.events);
+    }
+
+    /**
+     * 特权旁路触发:onDelivery 命中优先事件(提醒,或带 meta.priority 的插话)时,用主会话当前快照
+     * 起短命 notice fork 并行处理(只发言+只读),处理完销毁。并发策略由 Persona 决定,当前取单飞:
+     * 在途期间新优先事件不再叉。整段失败只 warn 跳过,绝不影响主批;fork 的发言不计入主批计数。
+     */
+    private maybeForkPrivilege(events: readonly EventEnvelope[]): void {
+      if (this.noticeForkInFlight) return;
+      const hit = events.some((e) => PRIVILEGE_EVENT_TYPES.includes(e.type)
+        || (e.type === PRIVILEGE_MESSAGE_TYPE && e.meta?.priority === true));
+      if (!hit || !this.core) return;
+      if (!this.mainToolsSource) this.declareSessions();
+      try {
+        const snapshot = this.core.sessionInfo('main').snapshot;
+        if (!snapshot) {
+          this.core.log?.warn('[persona] privilege fork skipped: no main snapshot yet');
+          return;
+        }
+        this.noticeForkInFlight = true;
+        this.noticeSpoke = false;
+        const done = (): void => { this.noticeForkInFlight = false; };
+        this.core.spawnFork({
+          id: NOTICE_SESSION,
+          messages: snapshot,
+          tools: this.forkTools(this.mainToolsSource!),
+          stopWhen: () => this.noticeSpoke,
+        }).then(done, (err: unknown) => {
+          done();
+          this.core?.log?.warn('[persona] privilege fork failed', err);
+        });
+        this.core.injectInternal('[system] A priority item is being handled on a side fork right now and will speak to the person directly. Do not repeat it or mention it; keep working on your current goals.', 'notice');
+      } catch (err) {
+        this.noticeForkInFlight = false;
+        this.core?.log?.warn('[persona] privilege fork failed', err);
+      }
     }
 
     /**
