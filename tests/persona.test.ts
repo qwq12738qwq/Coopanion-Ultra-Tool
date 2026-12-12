@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import type { ToolDef } from 'cortico/core/types.ts';
 import { CORMINI_CONTEXT_DEFAULTS, Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import { gitInstalled } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
-import { ARCHIVE_DIR, AUTHOR_COO, PARTNER_DIR, PARTNER_FILE, PARTNER_NOTE, SNAPSHOT_TAG, arrangePartner, coopanionPersona, deliveryLine, lastUserInstruction } from '../core/persona.ts';
+import { ARCHIVE_DIR, AUTHOR_APP, AUTHOR_COO, PARTNER_DIR, PARTNER_FILE, PARTNER_NOTE, SNAPSHOT_TAG, TODO_FILE, arrangePartner, coopanionPersona, deliveryLine, lastUserInstruction } from '../core/persona.ts';
 
 const CoopanionPersona = coopanionPersona(Cormini);
 const ctx = { role: 'main', log: { emit: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {} } } as never;
@@ -529,5 +529,135 @@ describe('小窗口会话层回执截断', () => {
     expect(out).toContain(`truncated ${9000 - cap} of 9000 chars`);
     expect(out.startsWith('a'.repeat(Math.floor(cap * 3 / 4)))).toBe(true);
     expect(out.length).toBeLessThan(9000);
+  });
+});
+
+describe('todo.md 完成项机械归档', () => {
+  /** attach 假 core(estTokens=0 不走压力判压)后经 onBatchEnd 覆写驱动 sweep。 */
+  function sweepPersona() {
+    const { dir, p, run } = persona();
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: null, estTokens: 0, hardTokens: null, openingTokens: 0 }),
+      injectInternal: () => {},
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => true,
+      log: { warn: () => {}, error: () => {}, info: () => {}, debug: () => {}, emit: () => {} },
+    } as never);
+    const todoPath = join(dir, TODO_FILE);
+    const archivePath = () => join(dir, ARCHIVE_DIR, `todo-${new Date().toISOString().slice(0, 7)}.md`);
+    const writeTodo = (text: string) => writeFileSync(todoPath, text, 'utf8');
+    const readTodo = () => readFileSync(todoPath, 'utf8');
+    const readArchive = () => readFileSync(archivePath(), 'utf8');
+    return { dir, p, run, todoPath, archivePath, writeTodo, readTodo, readArchive };
+  }
+
+  it('[x] 多行条目整条移走,打开项与普通行逐字保留', () => {
+    const s = sweepPersona();
+    s.writeTodo([
+      '# Todo',
+      '',
+      '- [ ] 2026-12-10 call the bank',
+      '- [x] 2026-12-09 file the report',
+      '  first detail line',
+      '',
+      '  trailing note after a blank',
+      '- [ ] 2026-12-12 renew the passport',
+      'a plain line',
+      '',
+    ].join('\n'));
+    s.p.onBatchEnd();
+    expect(s.readTodo()).toBe([
+      '# Todo',
+      '',
+      '- [ ] 2026-12-10 call the bank',
+      '- [ ] 2026-12-12 renew the passport',
+      'a plain line',
+      '',
+    ].join('\n'));
+    expect(s.readArchive()).toBe([
+      '- [x] 2026-12-09 file the report',
+      '  first detail line',
+      '',
+      '  trailing note after a blank',
+      '',
+    ].join('\n'));
+  });
+
+  it('遗留「已完成」标题段整段归档', () => {
+    const s = sweepPersona();
+    s.writeTodo([
+      '## 还在跟',
+      '- [ ] 2026-12-12 pending thing',
+      '## 已完成（2026-12-11）',
+      '- old thing one',
+      'some note',
+      '',
+      '## 之后的新段',
+      '- [ ] 2026-12-13 later thing',
+      '## Undone rest',
+      '- [ ] 2026-12-14 not done despite the name',
+      '',
+    ].join('\n'));
+    s.p.onBatchEnd();
+    expect(s.readTodo()).toBe([
+      '## 还在跟',
+      '- [ ] 2026-12-12 pending thing',
+      '## 之后的新段',
+      '- [ ] 2026-12-13 later thing',
+      '## Undone rest',
+      '- [ ] 2026-12-14 not done despite the name',
+      '',
+    ].join('\n'));
+    expect(s.readArchive()).toBe([
+      '## 已完成（2026-12-11）',
+      '- old thing one',
+      'some note',
+      '',
+      '',
+    ].join('\n'));
+  });
+
+  it('全部完成时 todo.md 不再含任何条目', () => {
+    const s = sweepPersona();
+    s.writeTodo('# Todo\n- [x] 2026-12-09 done one\n- [X] 2026-12-10 done two\n');
+    s.p.onBatchEnd();
+    const left = s.readTodo();
+    expect(left).toBe('# Todo\n');
+    expect(left).not.toContain('[x]');
+    expect(left).not.toContain('done');
+    expect(s.readArchive()).toBe('- [x] 2026-12-09 done one\n- [X] 2026-12-10 done two\n');
+  });
+
+  it('无已完成项时文件内容与修改时间不变,也不建归档', () => {
+    const s = sweepPersona();
+    const body = '# Todo\n- [ ] 2026-12-12 still open\n';
+    s.writeTodo(body);
+    const past = new Date('2026-01-01T00:00:00Z');
+    utimesSync(s.todoPath, past, past);
+    const before = statSync(s.todoPath).mtimeMs;
+    s.p.onBatchEnd();
+    expect(s.readTodo()).toBe(body);
+    expect(statSync(s.todoPath).mtimeMs).toBe(before);
+    expect(existsSync(s.archivePath())).toBe(false);
+  });
+
+  it('归档文件已存在时追加并空行分隔', () => {
+    const s = sweepPersona();
+    mkdirSync(join(s.dir, ARCHIVE_DIR), { recursive: true });
+    writeFileSync(s.archivePath(), 'earlier archived entry\n', 'utf8');
+    s.writeTodo('- [x] 2026-12-09 just done\n- [ ] 2026-12-12 still open\n');
+    s.p.onBatchEnd();
+    expect(s.readArchive()).toBe('earlier archived entry\n\n- [x] 2026-12-09 just done\n');
+    expect(s.readTodo()).toBe('- [ ] 2026-12-12 still open\n');
+  });
+
+  it.skipIf(!gitInstalled())('归档以应用身份一次提交两处改动', async () => {
+    const s = sweepPersona();
+    await s.run('write_file', { path: 'seed.md', content: 'x' });
+    s.writeTodo('- [x] 2026-12-09 done one\n- [ ] 2026-12-12 still open\n');
+    s.p.onBatchEnd();
+    expect(git(s.dir, 'log', '--format=%an|%s', '-1')).toBe(`${AUTHOR_APP.name}|Archive completed todo entries`);
+    expect(git(s.dir, 'status', '--porcelain')).toBe('');
   });
 });

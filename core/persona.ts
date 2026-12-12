@@ -26,7 +26,7 @@
  * passed in: the app loads it from the staged Cortico (`companion.ts`), the tests from vendor/cortico.
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ContextHandoffResult, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, ToolOutcome, WorldLifecycleEvent } from 'cortico/core/types.ts';
 import { readTextFile } from 'cortico/core/util.ts';
@@ -55,8 +55,9 @@ export const MEMORY_NOTE = [
   '- Before starting a file, look for one on the same subject with glob_files or grep_files and change that one. '
     + 'When a fact changes, rewrite it where it stands; delete what is no longer true.',
   '- When two files turn out to hold the same thing, merge them into one there and then and delete the other.',
-  `- What you promised the person and what you left unfinished go in ${TODO_FILE}, each with the date it came up; `
-    + 'for one due at a set time, also set an alarm. Take an entry out once it is done.',
+  `- What you promised the person and what you left unfinished go in ${TODO_FILE} as checkboxes, each with the date it came up: `
+    + '`- [ ]` while open, `- [x]` once done; for one due at a set time, also set an alarm. '
+    + 'When an entry is done, check its box: checked entries are archived out of the file automatically, so the file holds only open items.',
   `- Plans and to-dos belong in ${TODO_FILE} only. Scratch and temporary output goes in tmp/ and is deleted `
     + 'when you are done with it, and the workspace root gets no new files.',
   '- Anything tied to a time has its date in the name: a running log one file per month (log/2026-10.md), one day\'s events by the day. '
@@ -218,6 +219,51 @@ function truncateReceiptText(text: string, cap: number): string {
   const tail = cap - head;
   const omitted = text.length - cap;
   return `${text.slice(0, head)}…[truncated ${omitted} of ${text.length} chars; call again with a narrower query or page for the rest]${text.slice(text.length - tail)}`;
+}
+
+/** 标题行(至多三个前导空格);1 为井号个数,即标题级数。 */
+const TODO_HEADING = /^\s{0,3}(#{1,6})\s/;
+/** 已勾 checkbox 行;1 为前导缩进。 */
+const TODO_CHECKED = /^(\s*)[-*]\s*\[x\]/i;
+/** 任意 bullet/checkbox 行;1 为前导缩进。 */
+const TODO_BULLET = /^(\s*)[-*]\s/;
+/** 遗留分段的标题判定。 */
+const TODO_COMPLETED_HEADING = /已完成|completed|\bdone\b/i;
+
+/**
+ * 从 todo 行里选出已完成条目:已勾 checkbox 整条(含缩进续行与跟随其后的空行,直到同级或更浅的
+ * checkbox/bullet 行、标题行之前),以及已完成标题段整段(到下一同级或更浅标题或文件尾)。
+ * 返回按原序排好的已完成行与保留行,未选中行逐字不变。
+ */
+function splitCompletedTodo(lines: string[]): { done: string[]; open: string[] } {
+  const selected = new Set<number>();
+  const headingLevel = (line: string): number | null => line.match(TODO_HEADING)?.[1].length ?? null;
+  lines.forEach((line, index) => {
+    const level = headingLevel(line);
+    if (level === null || !TODO_COMPLETED_HEADING.test(line)) return;
+    for (let at = index; at < lines.length; at++) {
+      const next = headingLevel(lines[at]!);
+      if (at > index && next !== null && next <= level) break;
+      selected.add(at);
+    }
+  });
+  lines.forEach((line, index) => {
+    const checked = line.match(TODO_CHECKED);
+    if (!checked) return;
+    const indent = checked[1]!.length;
+    for (let at = index; at < lines.length; at++) {
+      if (at > index) {
+        if (headingLevel(lines[at]!) !== null) break;
+        const bullet = lines[at]!.match(TODO_BULLET);
+        if (bullet && bullet[1]!.length <= indent) break;
+      }
+      selected.add(at);
+    }
+  });
+  return {
+    done: lines.filter((_, index) => selected.has(index)),
+    open: lines.filter((_, index) => !selected.has(index)),
+  };
 }
 
 /** Coo's Persona class on `Base`, Cormini as the staged Cortico has it. */
@@ -387,6 +433,34 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       }
     }
 
+    /**
+     * 批末机械 sweep:todo.md 里的已完成条目按原序移进当月 `archive/todo-YYYY-MM.md`(UTC 月),
+     * 文件只留打开项;无已完成项则不写文件。写盘后以应用身份提交两处改动。
+     */
+    private archiveCompletedTodo(): void {
+      const todoPath = join(this.memoryDir, TODO_FILE);
+      if (!existsSync(todoPath)) return;
+      const text = readTextFile(todoPath);
+      const trailingNewline = text.endsWith('\n');
+      const lines = text.split('\n');
+      if (trailingNewline) lines.pop();
+      const { done, open } = splitCompletedTodo(lines);
+      if (!done.length) return;
+      const archiveDir = join(this.memoryDir, ARCHIVE_DIR);
+      const archivePath = join(archiveDir, `todo-${new Date().toISOString().slice(0, 7)}.md`);
+      mkdirSync(archiveDir, { recursive: true });
+      const block = `${done.join('\n')}\n`;
+      if (existsSync(archivePath)) {
+        const held = readTextFile(archivePath);
+        const pad = held === '' || held.endsWith('\n\n') ? '' : held.endsWith('\n') ? '\n' : '\n\n';
+        appendFileSync(archivePath, `${pad}${block}`, 'utf8');
+      } else {
+        writeFileSync(archivePath, block, 'utf8');
+      }
+      writeFileSync(todoPath, open.length ? `${open.join('\n')}${trailingNewline ? '\n' : ''}` : '', 'utf8');
+      if (this.git.status().repo) this.git.commitAll('Archive completed todo entries', AUTHOR_APP);
+    }
+
     protected override handoffNoteLines(): string[] {
       return [
         '[system] The handoff is done. The context before it is cleared; the files in your workspace are all still there. ',
@@ -462,7 +536,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     }
 
     /**
-     * 批末汇报门槛:本批干过活(或收到用户消息)却没说过话,就注入一句提醒唤醒下一批——
+     * 批末:先把 todo.md 的已完成项机械归档(sweep 失败只 warn,不影响批末其余流程),
+     * 再判汇报门槛:本批干过活(或收到用户消息)却没说过话,就注入一句提醒唤醒下一批——
      * 循环按“endsTurn 已执行”结束本批, handler 返回失败拦不住,唤醒是下游能做的等效拒绝。
      * 同一串里最多追问 REPORT_NUDGE_LIMIT 次;说过话即清零。
      */
@@ -470,6 +545,11 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       // 冷却期内跳过上游压力裁量:笔记刚注入、开局估算必然还高,立刻再判必然又触发交接。
       // 跳过期间上游的批边界状态多留一轮,压力速记的切分点略早,不影响正确性。
       if (Date.now() - this.lastHandoffAt >= HANDOFF_COOLDOWN_MS) super.onBatchEnd();
+      try {
+        this.archiveCompletedTodo();
+      } catch (err) {
+        console.warn('[persona] archiving completed todo entries failed', err);
+      }
       const work = this.batchWork;
       const spoke = this.batchSpoke;
       const task = this.batchTask;
