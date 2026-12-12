@@ -510,6 +510,13 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             if (def.tags.includes('speak')) this.batchSpoke++;
             else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
             if (!def.endsTurn) this.batchCalls++;
+            // glob_files 的 glob_pattern 与 grep_files 的 pattern 是同一概念的两种名字(上游声明不一致),
+            // 模型常按另一边传参被空值校验挡下;下游归一化兜底,上游声明不动。
+            if (def.name === 'glob_files' && typeof args.pattern === 'string' && args.pattern && !(typeof args.glob_pattern === 'string' && args.glob_pattern)) {
+              args = { ...args, glob_pattern: args.pattern };
+            } else if (def.name === 'grep_files' && typeof args.glob_pattern === 'string' && args.glob_pattern && !(typeof args.pattern === 'string' && args.pattern)) {
+              args = { ...args, pattern: args.glob_pattern };
+            }
             // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
             // 会留在会话里,下一批(门槛唤醒)模型能看到拒绝理由再补 pet_say。
             if (def.endsTurn && this.batchSpoke === 0 && (this.batchWork > 0 || this.batchTask || this.nudgePending)) {

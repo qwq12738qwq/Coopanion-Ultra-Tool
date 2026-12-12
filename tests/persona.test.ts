@@ -414,6 +414,17 @@ describe('批末汇报门槛', () => {
     expect(g.reminders()[0]).toContain('write/act');
   });
 
+  it('glob_files 接受 pattern 别名,grep_files 接受 glob_pattern 别名', async () => {
+    const g = gatedPersona();
+    await g.call('write_file', { path: 'x.md', content: 'needle here' });
+    const globOut = String(await g.call('glob_files', { pattern: '*.md' }));
+    expect(globOut).not.toContain('glob failed');
+    expect(globOut).toContain('x.md');
+    const grepOut = String(await g.call('grep_files', { glob_pattern: 'needle' }));
+    expect(grepOut).not.toContain('grep failed');
+    expect(grepOut).toContain('x.md');
+  });
+
   it('未汇报时 end_turn 被拒,汇报后放行', async () => {
     const g = gatedPersona();
     g.p.onDelivery({ events: [] });
