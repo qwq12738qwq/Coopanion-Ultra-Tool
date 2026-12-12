@@ -206,11 +206,12 @@ const REPORT_NUDGE_LIMIT = 2;
 const RECEIPT_TRUNCATE_MAX_TOKENS = 160_000;
 
 /**
- * 单条回执的字符上限:`clamp(floor(maxTokens × 3 × 0.75 / 16), 1500, 8000)`。×3 字符/令牌与
- * 0.75 预留和 provider 回执预算同口径,/16 按约 16 条大回执分摊;这是启发式边界,不是精确预算。
+ * 单条回执的字符上限:`clamp(floor(maxTokens × (1 - softRatio)), 1500, 24000)`——与上游整份
+ * 读取的兜底界(`wholeReadFallbackChars`,同公式)对齐:上游已整份交付的回执不在会话层二次截断,
+ * 只切超过兜底界的结果(MCP snapshot、grep 大输出之类)。
  */
-function receiptCapChars(maxTokens: number): number {
-  return Math.max(1500, Math.min(8000, Math.floor(maxTokens * 3 * 0.75 / 16)));
+function receiptCapChars(maxTokens: number, softRatio: number): number {
+  return Math.max(1500, Math.min(24000, Math.floor(maxTokens * (1 - softRatio))));
 }
 
 /** 头 3/4 加标记加尾 1/4;标记写省略数与重取指引,给模型看。 */
@@ -521,9 +522,9 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 其余字段(`failed`、`blobs` 等)经展开原样保留;纯字符串回执(如整份读取)同样截断。
      */
     private sessionReceipt(out: string | ToolOutcome): string | ToolOutcome {
-      const { maxTokens } = this.context();
+      const { maxTokens, softRatio } = this.context();
       if (!Number.isFinite(maxTokens) || maxTokens <= 0 || maxTokens > RECEIPT_TRUNCATE_MAX_TOKENS) return out;
-      const cap = receiptCapChars(maxTokens);
+      const cap = receiptCapChars(maxTokens, softRatio);
       if (typeof out === 'string') return out.length > cap ? truncateReceiptText(out, cap) : out;
       return typeof out.text === 'string' && out.text.length > cap
         ? { ...out, text: truncateReceiptText(out.text, cap) }

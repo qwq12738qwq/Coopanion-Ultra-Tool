@@ -498,7 +498,7 @@ describe('小窗口会话层回执截断', () => {
     return { dir, p, call };
   }
 
-  const capOf = (maxTokens: number) => Math.max(1500, Math.min(8000, Math.floor(maxTokens * 3 * 0.75 / 16)));
+  const capOf = (maxTokens: number) => Math.max(1500, Math.min(24000, Math.floor(maxTokens * 0.15)));
   const outcomeOf = (out: unknown) => out as { text: string; failed?: boolean; blobs?: unknown[] };
 
   it('小窗口(50000)截断超限回执:头3/4加标记加尾1/4,其余字段不变,落盘全文不变', async () => {
@@ -521,11 +521,13 @@ describe('小窗口会话层回执截断', () => {
     expect(out.blobs).toEqual([]);
   });
 
-  it('部署级阶段预算(128000)同样启用截断', async () => {
+  it('部署级阶段预算(128000)同样启用截断,上限对齐整份读取兜底界', async () => {
     const { call } = receiptPersona(128_000);
-    const out = outcomeOf(await call('fake_write', { text: 'a'.repeat(9000) }));
-    expect(out.text).toContain('truncated 1000 of 9000 chars');
-    expect(out.text.length).toBeLessThan(9000);
+    const out = outcomeOf(await call('fake_write', { text: 'a'.repeat(25000) }));
+    expect(out.text).toContain('truncated 5800 of 25000 chars');
+    expect(out.text.length).toBeLessThan(25000);
+    const whole = outcomeOf(await call('fake_write', { text: 'a'.repeat(9000) }));
+    expect(whole.text).toBe('a'.repeat(9000));
   });
 
   it('大窗口(260000)同等回执逐字节不变', async () => {
