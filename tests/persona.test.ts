@@ -709,3 +709,104 @@ describe('todo.md 完成项机械归档', () => {
     expect(git(s.dir, 'status', '--porcelain')).toBe('');
   });
 });
+
+describe('todo.md 任务账本自动续跑', () => {
+  /** gatedPersona 同款假 World + 注入记录;todo.md 由测试直接写盘,账本每次现读。 */
+  function ledgerPersona() {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
+    const fakeWorld = {
+      id: 'fake',
+      tools: () => [{
+        name: 'fake_say', tags: ['speak'], description: '', parameters: { type: 'object', properties: {} },
+        handler: async () => 'ok',
+      }],
+    };
+    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld] } as never);
+    const injected: string[] = [];
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: null, estTokens: 0, hardTokens: null, openingTokens: 0 }),
+      injectInternal: (text: string) => { injected.push(text); },
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => true,
+      log: { warn: () => {}, error: () => {} },
+    } as never);
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      p.declareSessions()[0]!.tools().find((t) => t.name === name)!.handler!(args, ctx);
+    const batch = async (acts: () => Promise<void>, events: unknown[] = []) => {
+      p.onDelivery({ events: events as never });
+      await acts();
+      p.onBatchEnd();
+    };
+    const writeTodo = (text: string) => writeFileSync(join(dir, TODO_FILE), text, 'utf8');
+    const resumes = () => injected.filter((t) => t.includes('Open goals'));
+    return { dir, p, injected, call, batch, writeTodo, resumes };
+  }
+
+  it('有 open 目标且本批做过调用时注入续跑(含目标文本、本批只注入一条)', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n- [ ] 2026-12-12 book the venue\n');
+    await g.batch(async () => { await g.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(g.resumes()).toHaveLength(1);
+    expect(g.resumes()[0]).toContain('finish the report');
+    expect(g.resumes()[0]).toContain('First call pet_say');
+    expect(g.injected).toHaveLength(1);
+  });
+
+  it('全部目标 blocked 时不续跑', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 waiting on the venue ⏸ blocked: need their reply\n- [ ] 2026-12-12 other thing BLOCKED: need budget\n');
+    await g.batch(async () => { await g.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(g.resumes()).toHaveLength(0);
+  });
+
+  it('零调用批有 open 目标也不续跑', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    await g.batch(async () => {});
+    expect(g.resumes()).toHaveLength(0);
+    expect(g.injected).toHaveLength(0);
+  });
+
+  it('账本不变的续跑连击达上限停续,账本变化后恢复', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    for (let k = 0; k < 4; k++) {
+      await g.batch(async () => { await g.call('write_file', { path: `f${k}.md`, content: 'x' }); });
+    }
+    expect(g.resumes()).toHaveLength(3);
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the revised report\n');
+    await g.batch(async () => { await g.call('write_file', { path: 'f5.md', content: 'x' }); });
+    expect(g.resumes()).toHaveLength(4);
+    expect(g.resumes()[3]).toContain('revised report');
+  });
+
+  it('end_turn 账本守卫:汇报后仍有 open 目标被拒一次,标记 blocked 的下一批放行', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    await g.batch(async () => {
+      await g.call('fake_say', { script: 'half done' });
+      const refused = await g.call('end_turn') as { text: string; failed?: boolean };
+      expect(refused.failed).toBe(true);
+      expect(refused.text).toContain('finish the report');
+      expect(refused.text).toContain('blocked');
+      expect(await g.call('end_turn')).toBe('[turn ended]');
+    });
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the final numbers\n');
+    await g.batch(async () => {
+      await g.call('fake_say', { script: 'waiting on numbers' });
+      expect(await g.call('end_turn')).toBe('[turn ended]');
+    });
+  });
+
+  it('交接后注入 open 目标与阻塞项,无 open 时不注入', async () => {
+    const g = ledgerPersona();
+    await g.p.onHandoff([], { hardTokens: null });
+    expect(g.injected.some((t) => t.includes('carried over'))).toBe(false);
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n- [ ] 2026-12-12 book the venue ⏸ blocked: need their reply\n');
+    await g.p.onHandoff([], { hardTokens: null });
+    const note = g.injected.find((t) => t.includes('carried over'));
+    expect(note).toContain('finish the report');
+    expect(note).toContain('book the venue');
+  });
+});

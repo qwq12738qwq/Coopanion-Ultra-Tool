@@ -58,6 +58,8 @@ export const MEMORY_NOTE = [
   `- What you promised the person and what you left unfinished go in ${TODO_FILE} as checkboxes, each with the date it came up: `
     + '`- [ ]` while open, `- [x]` once done; for one due at a set time, also set an alarm. '
     + 'When an entry is done, check its box: checked entries are archived out of the file automatically, so the file holds only open items.',
+  `- The open items in ${TODO_FILE} are your task ledger: while any stay open and unblocked, the app keeps the turn going after you end it, and a pet_say report is progress, not the finish. `
+    + 'Check an item off (`- [x]`) when it is done; when you cannot continue without the person, mark it `- [ ] ... ⏸ blocked: <what you need from the person>` and only then end the turn.',
   `- Plans and to-dos belong in ${TODO_FILE} only. Scratch and temporary output goes in tmp/ and is deleted `
     + 'when you are done with it, and the workspace root gets no new files.',
   '- Anything tied to a time has its date in the name: a running log one file per month (log/2026-10.md), one day\'s events by the day. '
@@ -204,6 +206,12 @@ const HANDOFF_COOLDOWN_MS = 120_000;
 const REPORT_NUDGE_LIMIT = 2;
 /** 一批里工具调用总数(含只读)达到此数且全程没说话,同样算欠汇报。 */
 const REPORT_CALLS_TRIGGER = 8;
+/** 账本续跑连击上限:账本指纹不变且无新用户消息的续跑到此数即停,park 到账本变化或人再下指令。 */
+const RESUME_STREAK_LIMIT = 3;
+/** 账本注入的条目上限。 */
+const LEDGER_INJECT_MAX = 5;
+/** 账本注入的单条字符上限。 */
+const LEDGER_ENTRY_CHARS = 200;
 /** 会话层回执截断只对不高于这个阶段预算(令牌)的窗口启用;当前部署阶段预算为 128k,须在其内。 */
 const RECEIPT_TRUNCATE_MAX_TOKENS = 160_000;
 
@@ -230,6 +238,10 @@ const TODO_HEADING = /^\s{0,3}(#{1,6})\s/;
 const TODO_CHECKED = /^(\s*)[-*]\s*\[x\]/i;
 /** 任意 bullet/checkbox 行;1 为前导缩进。 */
 const TODO_BULLET = /^(\s*)[-*]\s/;
+/** 未勾 checkbox 行(账本条目):空框 `- [ ]`;已勾 `- [x]` 不算 open。 */
+const TODO_OPEN = /^\s*[-*]\s+\[\s\]/;
+/** 条目被标记为阻塞的记号:暂停符,或 blocked: 说明。 */
+const TODO_BLOCKED = /⏸|blocked:/i;
 /** 遗留分段的标题判定。 */
 const TODO_COMPLETED_HEADING = /已完成|completed|\bdone\b/i;
 
@@ -287,6 +299,11 @@ export function coopanionPersona(Base: typeof Cormini) {
     private batchOpen = false;
     /** 连续零汇报批次里已追问的次数;汇报过或用户新开一批即清零。 */
     private reportNudges = 0;
+    /** 账本续跑连击次数与上次指纹(active 条目文本排序集合);账本变化、新用户消息或账本清空即清零。 */
+    private resumeStreak = 0;
+    private resumeFingerprint: string | null = null;
+    /** 本批账本守卫是否已拒过一次 end_turn;批的开始清零。 */
+    private ledgerGuardUsed = false;
 
     private get git(): WorkspaceGit {
       return this.memory.git;
@@ -416,6 +433,14 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           'handoff',
         );
       }
+      // 账本状态紧随其后:新会话先看到未完目标与阻塞项,不按笔记误报已完成。
+      const { active, blocked } = this.todoLedger();
+      if (active.length) {
+        this.core?.injectInternal(
+          `[system] Open goals in ${TODO_FILE} carried over (not finished yet):\n${this.ledgerList(active)}${blocked.length ? `\nBlocked:\n${this.ledgerList(blocked)}` : ''}\nContinue with the first open goal; do not report the task as finished while any stay open. Mark a goal ⏸ blocked: <what you need from the person> when you cannot continue without the person.`,
+          'handoff',
+        );
+      }
       this.lastHandoffAt = Date.now();
       this.nudgePending = false;
       this.pruneHandoffs();
@@ -483,6 +508,30 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     }
 
     /**
+     * 读 todo.md 账本(每次现读):open 条目按是否标记阻塞分 active/blocked;文件不存在即空账本。
+     * 账本由模型自维护,判定只认条目行的空框与阻塞记号两个机械记号。
+     */
+    private todoLedger(): { active: string[]; blocked: string[] } {
+      const path = join(this.memoryDir, TODO_FILE);
+      if (!existsSync(path)) return { active: [], blocked: [] };
+      const active: string[] = [];
+      const blocked: string[] = [];
+      for (const line of readTextFile(path).split('\n')) {
+        if (!TODO_OPEN.test(line)) continue;
+        const entry = line.trim();
+        (TODO_BLOCKED.test(entry) ? blocked : active).push(entry);
+      }
+      return { active, blocked };
+    }
+
+    /** 账本清单的注入形态:至多 LEDGER_INJECT_MAX 条,每条至多 LEDGER_ENTRY_CHARS 字符。 */
+    private ledgerList(entries: string[]): string {
+      return entries.slice(0, LEDGER_INJECT_MAX)
+        .map((entry) => entry.length > LEDGER_ENTRY_CHARS ? `${entry.slice(0, LEDGER_ENTRY_CHARS)}…` : entry)
+        .join('\n');
+    }
+
+    /**
      * 主 session 的工具包一层计数:按标签数本批 speak 与 write|act 调用(调用即计,成败不计),
      * 供批末汇报门槛判断。计数按标签走,MCP 动态工具的标签由适配层得出,无需维护名单;
      * 纯表达动作(pet_act/pet_quiet)不计入干活。
@@ -522,6 +571,15 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             if (def.endsTurn && this.batchSpoke === 0 && (this.batchWork > 0 || this.batchTask || this.nudgePending)) {
               return { text: 'You have not called pet_say yet this turn. Call pet_say with a one-line report first, then call end_turn again.', failed: true };
             }
+            // 账本守卫:未汇报拒收之后、账本仍有 active 目标时同批第一次 end_turn 同样拒收(只拒一次,
+            // 防同批死循环);账本每次现读,目标标记 blocked 或勾完后即放行。
+            if (def.endsTurn && !this.ledgerGuardUsed) {
+              const { active } = this.todoLedger();
+              if (active.length) {
+                this.ledgerGuardUsed = true;
+                return { text: `todo.md still has open goals:\n${this.ledgerList([active[0]!])}\nFinish a goal (check it off with - [x]), or mark it blocked in todo.md (⏸ blocked: <what you need from the person>), then call end_turn again.`, failed: true };
+              }
+            }
             return this.sessionReceipt(await handler(args, ctx));
           },
         };
@@ -550,6 +608,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.batchWork = 0;
         this.batchSpoke = 0;
         this.batchTask = false;
+        this.ledgerGuardUsed = false;
         if (task) this.reportNudges = 0;
       }
       if (task) this.batchTask = true;
@@ -557,8 +616,37 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     }
 
     /**
+     * 账本自动续跑:账本有 active 目标且本批做过非 end_turn 调用时注入续跑通知并返回 true
+     * (调用方据此跳过汇报门槛,同批只注入一条)。指纹(active 条目排序集)不变又无新用户消息的
+     * 连击到 RESUME_STREAK_LIMIT 即停续,park 到账本变化或新消息;零调用批不续也不计连击。
+     */
+    private resumeFromLedger(calls: number, spoke: number, task: boolean): boolean {
+      const { active } = this.todoLedger();
+      if (!active.length) {
+        this.resumeStreak = 0;
+        this.resumeFingerprint = null;
+        return false;
+      }
+      if (calls === 0 || !this.core) return false;
+      const fingerprint = [...active].sort().join('\n');
+      if (task || fingerprint !== this.resumeFingerprint) {
+        this.resumeStreak = 0;
+        this.resumeFingerprint = fingerprint;
+      } else {
+        this.resumeStreak++;
+      }
+      if (this.resumeStreak >= RESUME_STREAK_LIMIT) return false;
+      if (spoke === 0) this.nudgePending = true;
+      this.core.injectInternal(
+        `[system] ${spoke === 0 ? 'First call pet_say with a one-line report (done / stuck / next). ' : ''}Your open goals in ${TODO_FILE} are not finished; ending this turn is not finishing the task.\nOpen goals:\n${this.ledgerList(active)}\nContinue with the first goal now, and report each finished step with pet_say as you go. Do not end with end_turn while goals stay open: check a goal off (- [x]) when it is done, or mark it ⏸ blocked: <what you need from the person> when you cannot continue without the person.`,
+        'notice',
+      );
+      return true;
+    }
+
+    /**
      * 批末:先把 todo.md 的已完成项机械归档(sweep 失败只 warn,不影响批末其余流程),
-     * 再判汇报门槛:本批干过活(或收到用户消息)却没说过话,就注入一句提醒唤醒下一批——
+     * 再判账本续跑与汇报门槛(二选一,续跑优先):本批干过活(或收到用户消息)却没说过话,就注入一句提醒唤醒下一批——
      * 循环按“endsTurn 已执行”结束本批, handler 返回失败拦不住,唤醒是下游能做的等效拒绝。
      * 同一串里最多追问 REPORT_NUDGE_LIMIT 次;说过话即清零。
      */
@@ -580,8 +668,11 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       this.batchSpoke = 0;
       this.batchTask = false;
       this.batchCalls = 0;
+      this.ledgerGuardUsed = false;
       if (spoke > 0) { this.reportNudges = 0; this.nudgePending = false; }
-      if (!this.core || spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
+      if (!this.core) return;
+      if (this.resumeFromLedger(calls, spoke, task)) return;
+      if (spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
       if (work === 0 && !task && !this.nudgePending && calls < REPORT_CALLS_TRIGGER) return;
       this.reportNudges++;
       this.nudgePending = true;
