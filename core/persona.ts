@@ -277,6 +277,8 @@ export function coopanionPersona(Base: typeof Cormini) {
     private lastHandoffAt = 0;
     private batchSpoke = 0;
     private batchTask = false;
+    /** 上一批末的汇报提醒还没兑现(没等到 pet_say):下批零工具结束时继续追问,直到上限。 */
+    private nudgePending = false;
     private batchOpen = false;
     /** 连续零汇报批次里已追问的次数;汇报过或用户新开一批即清零。 */
     private reportNudges = 0;
@@ -410,6 +412,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         );
       }
       this.lastHandoffAt = Date.now();
+      this.nudgePending = false;
       this.pruneHandoffs();
       return result;
     }
@@ -501,6 +504,11 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             // 先计数后截断:计数按调用计(成败与回执长短无关),截断只改存进会话的回执文本。
             if (def.tags.includes('speak')) this.batchSpoke++;
             else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
+            // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
+            // 会留在会话里,下一批(门槛唤醒)模型能看到拒绝理由再补 pet_say。
+            if (def.endsTurn && this.batchSpoke === 0 && (this.batchWork > 0 || this.batchTask || this.nudgePending)) {
+              return { text: 'You have not called pet_say yet this turn. Call pet_say with a one-line report first, then call end_turn again.', failed: true };
+            }
             return this.sessionReceipt(await handler(args, ctx));
           },
         };
@@ -557,14 +565,17 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       this.batchWork = 0;
       this.batchSpoke = 0;
       this.batchTask = false;
-      if (spoke > 0) this.reportNudges = 0;
+      if (spoke > 0) { this.reportNudges = 0; this.nudgePending = false; }
       if (!this.core || spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
-      if (work === 0 && !task) return;
+      if (work === 0 && !task && !this.nudgePending) return;
       this.reportNudges++;
+      this.nudgePending = true;
       this.core.injectInternal(
         work > 0
           ? `[system] This turn you made ${work} write/act tool call${work === 1 ? '' : 's'} but said nothing to the person. Call pet_say with a one-line report (done / stuck / next), then end the turn.`
-          : '[system] The person asked you something this turn and you said nothing back. Call pet_say to answer or report, then end the turn.',
+          : task
+            ? '[system] The person asked you something this turn and you said nothing back. Call pet_say to answer or report, then end the turn.'
+            : '[system] You still have not called pet_say, so the person has seen nothing from you. Call pet_say with a one-line report now, then end the turn.',
         'notice',
       );
     }

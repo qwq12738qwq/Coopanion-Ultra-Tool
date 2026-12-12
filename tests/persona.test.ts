@@ -414,6 +414,27 @@ describe('批末汇报门槛', () => {
     expect(g.reminders()[0]).toContain('write/act');
   });
 
+  it('未汇报时 end_turn 被拒,汇报后放行', async () => {
+    const g = gatedPersona();
+    g.p.onDelivery({ events: [] });
+    await g.call('write_file', { path: 'a.md', content: 'x' });
+    const refused = await g.call('end_turn') as { text: string; failed?: boolean };
+    expect(refused.failed).toBe(true);
+    expect(refused.text).toContain('pet_say');
+    await g.call('fake_say', { script: 'done' });
+    expect(await g.call('end_turn')).toBe('[turn ended]');
+  });
+
+  it('提醒后的唤醒批零工具结束再追问一次,到上限停', async () => {
+    const g = gatedPersona();
+    await g.batch(async () => { await g.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(g.reminders()).toHaveLength(1);
+    await g.batch(async () => {});
+    expect(g.reminders()).toHaveLength(2);
+    await g.batch(async () => {});
+    expect(g.reminders()).toHaveLength(2);
+  });
+
   it('汇报过就不再提醒', async () => {
     const g = gatedPersona();
     await g.batch(async () => {
