@@ -460,6 +460,20 @@ describe('批末汇报门槛', () => {
     expect(g.reminders()[0]).toContain('said nothing back');
   });
 
+  it('纯只读批次调用量到 8 次且没汇报也触发(7 次不触发)', async () => {
+    const g = gatedPersona();
+    writeFileSync(join(g.dir, 'a.md'), 'x');
+    await g.batch(async () => {
+      for (let k = 0; k < 7; k++) await g.call('read_file', { path: 'a.md' });
+    });
+    expect(g.reminders()).toHaveLength(0);
+    await g.batch(async () => {
+      for (let k = 0; k < 8; k++) await g.call('read_file', { path: 'a.md' });
+    });
+    expect(g.reminders()).toHaveLength(1);
+    expect(g.reminders()[0]).toContain('8 tool calls');
+  });
+
   it('连续追问两次后放行,汇报过后重置', async () => {
     const g = gatedPersona();
     for (let k = 0; k < 3; k++) {

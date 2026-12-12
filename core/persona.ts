@@ -202,6 +202,8 @@ const HANDOFF_KEEP = 3;
 const HANDOFF_COOLDOWN_MS = 120_000;
 /** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
 const REPORT_NUDGE_LIMIT = 2;
+/** 一批里工具调用总数(含只读)达到此数且全程没说话,同样算欠汇报。 */
+const REPORT_CALLS_TRIGGER = 8;
 /** 会话层回执截断只对不高于这个阶段预算(令牌)的窗口启用;当前部署阶段预算为 128k,须在其内。 */
 const RECEIPT_TRUNCATE_MAX_TOKENS = 160_000;
 
@@ -278,6 +280,8 @@ export function coopanionPersona(Base: typeof Cormini) {
     private lastHandoffAt = 0;
     private batchSpoke = 0;
     private batchTask = false;
+    /** 本批工具调用总数(含只读):纯读的长批次也算欠汇报,量够大时同样追问。 */
+    private batchCalls = 0;
     /** 上一批末的汇报提醒还没兑现(没等到 pet_say):下批零工具结束时继续追问,直到上限。 */
     private nudgePending = false;
     private batchOpen = false;
@@ -505,6 +509,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             // 先计数后截断:计数按调用计(成败与回执长短无关),截断只改存进会话的回执文本。
             if (def.tags.includes('speak')) this.batchSpoke++;
             else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
+            if (!def.endsTurn) this.batchCalls++;
             // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
             // 会留在会话里,下一批(门槛唤醒)模型能看到拒绝理由再补 pet_say。
             if (def.endsTurn && this.batchSpoke === 0 && (this.batchWork > 0 || this.batchTask || this.nudgePending)) {
@@ -562,21 +567,25 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       const work = this.batchWork;
       const spoke = this.batchSpoke;
       const task = this.batchTask;
+      const calls = this.batchCalls;
       this.batchOpen = false;
       this.batchWork = 0;
       this.batchSpoke = 0;
       this.batchTask = false;
+      this.batchCalls = 0;
       if (spoke > 0) { this.reportNudges = 0; this.nudgePending = false; }
       if (!this.core || spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
-      if (work === 0 && !task && !this.nudgePending) return;
+      if (work === 0 && !task && !this.nudgePending && calls < REPORT_CALLS_TRIGGER) return;
       this.reportNudges++;
       this.nudgePending = true;
       this.core.injectInternal(
         work > 0
           ? `[system] This turn you made ${work} write/act tool call${work === 1 ? '' : 's'} but said nothing to the person. Call pet_say with a one-line report (done / stuck / next), then end the turn.`
-          : task
-            ? '[system] The person asked you something this turn and you said nothing back. Call pet_say to answer or report, then end the turn.'
-            : '[system] You still have not called pet_say, so the person has seen nothing from you. Call pet_say with a one-line report now, then end the turn.',
+          : calls >= REPORT_CALLS_TRIGGER
+            ? `[system] This turn you made ${calls} tool calls but said nothing to the person. Call pet_say with a one-line report (done / stuck / next), then end the turn.`
+            : task
+              ? '[system] The person asked you something this turn and you said nothing back. Call pet_say to answer or report, then end the turn.'
+              : '[system] You still have not called pet_say, so the person has seen nothing from you. Call pet_say with a one-line report now, then end the turn.',
         'notice',
       );
     }
