@@ -1699,12 +1699,12 @@ function drawStatus(next, pop) {
   bubble.hidden = false;
   if (pop) { bubble.classList.remove('pop'); void bubble.offsetWidth; bubble.classList.add('pop'); }
 }
-/** The status's words around the seconds left: a countdown shows the whole seconds left to `endsAt`, and nothing once they run out. A think with no words of its own reads `status.thinking`. */
+/** The status's words around the seconds left: a countdown shows the whole seconds left to `endsAt`, and nothing once they run out. A thinking with no words of its own reads `status.thinking`. */
 function statusParts(s) {
   const seconds = s.endsAt === undefined ? 0 : Math.ceil((s.endsAt - Date.now()) / 1000);
   const head = s.text + (s.endsAt === undefined && s.detail ? ` · ${s.detail}` : '');
   return {
-    head: s.kind === 'think' && !head ? t('status.thinking') : head,
+    head: s.kind === 'thinking' && !head ? t('status.thinking') : head,
     left: seconds > 0 ? ` · ${t('status.seconds', { seconds })}` : '',
     tail: s.count > 1 ? t('status.more', { others: s.count - 1 }) : '',
   };

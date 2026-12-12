@@ -124,8 +124,13 @@ body.desk .floor{display:none}
 .status-icon{display:flex; flex:none; color:color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink))}
 .status-icon svg{width:calc(14px * var(--bubble-font, 1)); height:calc(14px * var(--bubble-font, 1)); overflow:visible}
 .status[data-kind="think"]{justify-content:center}
-.status[data-kind="think"] .status-icon svg{width:calc(18px * var(--bubble-font, 1)); height:calc(18px * var(--bubble-font, 1)); animation:spin 4s linear infinite}
+.status[data-kind="think"] .status-text{display:none}
+.status[data-kind="think"] .status-icon svg{width:calc(24px * var(--bubble-font, 1))}
 .status-icon svg, .status-icon svg *{transform-box:fill-box; transform-origin:center}
+.status[data-kind="think"] circle{animation:status-think 1.3s ease-in-out infinite}
+.status[data-kind="think"] circle:nth-child(2){animation-delay:.16s}
+.status[data-kind="think"] circle:nth-child(3){animation-delay:.32s}
+.status[data-kind="thinking"] .status-icon svg{width:calc(18px * var(--bubble-font, 1)); height:calc(18px * var(--bubble-font, 1)); animation:spin 4s linear infinite}
 .status .scan{animation:status-read 1.8s ease-in-out infinite}
 .status .flap{transform-origin:center bottom; animation:status-browse 1.6s ease-in-out infinite}
 .status[data-kind="search"] svg{animation:status-search 2s linear infinite}
@@ -139,6 +144,7 @@ body.desk .floor{display:none}
 .status[data-kind="wait"] svg{animation:status-wait 2.8s ease-in-out infinite}
 .status[data-kind="alarm"] svg{animation:status-alarm 1.8s ease-in-out infinite}
 .status[data-kind="work"] svg{animation:spin 4s linear infinite}
+@keyframes status-think{0%,60%,100%{transform:none; opacity:.45} 30%{transform:translateY(-3px); opacity:1}}
 @keyframes status-read{0%,100%{transform:translateY(0); opacity:.5} 70%{transform:translateY(6px); opacity:1}}
 @keyframes status-browse{50%{transform:scaleY(.72) skewX(-8deg)}}
 @keyframes status-search{0%,100%{transform:translate(-1px,0)} 25%{transform:translate(0,-1px)} 50%{transform:translate(1px,0)} 75%{transform:translate(0,1px)}}
@@ -684,10 +690,14 @@ body.desk .floor{display:none}
   .w-item { transition-timing-function: var(--motion-return); }
 }
 /* low: everything outside the figure lands at once (the figure runs in its own frame); bubbles only fade in; what says
-   something is under way keeps going: the waiting hourglass, a dialog's progress bar, a held button's ring */
+   something is under way keeps going: the thinking dots and sparkle, the waiting hourglass, a dialog's progress bar, a held button's ring */
 :where(:root[data-motion="low"]) {
   &, *:not(.figure-layer *), *:not(.figure-layer *)::before, *:not(.figure-layer *)::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; transition-duration: .001ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
   .bubble.pop, .bubble.status.pop { animation: hint-in var(--motion-fast) ease-out !important; }
+  .status[data-kind="think"] circle { animation-name: status-think !important; animation-duration: 1.3s !important; animation-timing-function: ease-in-out !important; animation-iteration-count: infinite !important; }
+  .status[data-kind="think"] circle:nth-child(2) { animation-delay: .16s !important; }
+  .status[data-kind="think"] circle:nth-child(3) { animation-delay: .32s !important; }
+  .status[data-kind="thinking"] .status-icon svg { animation-name: spin !important; animation-duration: 4s !important; animation-timing-function: linear !important; animation-iteration-count: infinite !important; }
   .status[data-kind="wait"] svg { animation-name: status-wait !important; animation-duration: 2.8s !important; animation-timing-function: ease-in-out !important; animation-iteration-count: infinite !important; }
   .d-bar.wait i { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
   .tool.holding::after { animation-duration: var(--hold, .5s) !important; }

@@ -3,7 +3,8 @@
  * and a handoff show thinking, the end of a batch shows nothing. The main session's output stream says what: a tool
  * call's arguments are read while they stream, so a file name can show before the call is written out. Which tools
  * show what is the embedding app's choice (`DescribeTool`); without one, the pet's own tools show nothing and every
- * other tool shows as busy.
+ * other tool shows as busy. A model phase actively streaming reasoning shows `thinking` instead of the `think`
+ * fallback, until a tool call takes over or the round turns.
  */
 import type { RunPhase } from 'cortico/core/types.ts';
 import type { StreamEvent } from 'cortico/protocol/open-responses/index.ts';
@@ -11,7 +12,7 @@ import { petText } from './i18n/index.ts';
 
 export interface PetStatus {
   /** Also the icon the bubble shows (`status_<kind>` in web/ui.js). */
-  kind: 'think' | 'read' | 'browse' | 'search' | 'write' | 'delete' | 'save' | 'look' | 'click' | 'scroll' | 'type' | 'wait' | 'alarm' | 'work';
+  kind: 'think' | 'thinking' | 'read' | 'browse' | 'search' | 'write' | 'delete' | 'save' | 'look' | 'click' | 'scroll' | 'type' | 'wait' | 'alarm' | 'work';
   text: string;
   detail?: string;
   count?: number;
@@ -31,6 +32,18 @@ export type ToolArgs = Record<string, unknown> | string;
 export type DescribeTool = (name: string, args: ToolArgs, done: boolean) => PetStatus | null | undefined;
 
 const THINK: PetStatus = { kind: 'think', text: '' };
+const THINKING: PetStatus = { kind: 'thinking', text: '' };
+
+/**
+ * Reasoning is streaming in the assembled stream: a reasoning item is announced, or its text delta arrives.
+ * Chat assembly emits `response.reasoning.delta` directly; native responses are normalized from
+ * `response.reasoning_text.delta` to that name in response-assembly.ts. Summary-style reasoning
+ * deltas ride along under their own name.
+ */
+function isReasoningEvent(event: StreamEvent): boolean {
+  if (event.type === 'response.reasoning.delta' || event.type === 'response.reasoning_summary_text.delta') return true;
+  return (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') && event.item?.type === 'reasoning';
+}
 
 /** A string argument once its value is closed, even while the rest of the arguments (often a file's body) still streams. */
 export function stringArg(args: ToolArgs, key: string): string | undefined {
@@ -57,6 +70,8 @@ export class StatusTracker {
   private readonly calls = new Map<string, Call>();
   private state: RunPhase['state'] = 'idle';
   private round: number | undefined;
+  /** Reasoning streamed this round and no tool call has taken over yet. */
+  private reasoningActive = false;
   /** The tools running now, as RunPhase `running` names them, and how many times each name started this round. */
   private running: readonly string[] = [];
   private readonly started = new Map<string, number>();
@@ -75,16 +90,18 @@ export class StatusTracker {
         this.started.clear();
         this.running = [];
         this.round = undefined;
+        this.reasoningActive = false;
         this.set(null);
         return;
       case 'backoff':
       case 'handoff':
         this.noteRunning(phase.running);
+        this.reasoningActive = false;
         this.set(THINK);
         return;
       default:
         // a new round's request starts from thinking; the calls of the round before are done with
-        if (phase.round !== this.round) { this.round = phase.round; this.calls.clear(); this.started.clear(); }
+        if (phase.round !== this.round) { this.round = phase.round; this.calls.clear(); this.started.clear(); this.reasoningActive = false; }
         this.noteRunning(phase.running);
         this.update();
     }
@@ -101,6 +118,11 @@ export class StatusTracker {
 
   /** Tool calls and their arguments as the model writes them; item ids keep calls apart where output_index repeats. */
   onEvent(event: StreamEvent): void {
+    if (isReasoningEvent(event)) {
+      this.reasoningActive = true;
+      if (this.state === 'model' || this.state === 'tools') this.update();
+      return;
+    }
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
       const item = event.item;
       if (item?.type !== 'function_call') return;
@@ -123,6 +145,7 @@ export class StatusTracker {
   clear(): void {
     this.calls.clear();
     this.round = undefined;
+    this.reasoningActive = false;
     this.set(null);
   }
 
@@ -147,7 +170,10 @@ export class StatusTracker {
       run.unshift(calls[i]);
     }
     const lead = run[0]?.status;
-    if (!last || !lead) { this.set(calls.at(-1)?.done ? null : THINK); return; }
+    if (!last || !lead) {
+      this.set(calls.at(-1)?.done ? null : this.state === 'model' && this.reasoningActive && calls.length === 0 ? THINKING : THINK);
+      return;
+    }
     const runs = (c: Call) => this.running.includes(c.name) && calls.filter((o) => o.name === c.name).indexOf(c) === (this.started.get(c.name) ?? 0) - 1;
     const counting = run.find((c) => c.status?.countdown !== undefined && runs(c));
     if (counting) counting.endsAt ??= Date.now() + counting.status!.countdown! * 1000;

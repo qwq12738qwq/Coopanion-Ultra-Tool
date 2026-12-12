@@ -12,6 +12,13 @@ const call = (id: string, name: string, args = '', done = false): StreamEvent =>
 const delta = (id: string, text: string): StreamEvent => ({
   type: 'response.function_call_arguments.delta', sequence_number: 2, output_index: 0, item_id: id, delta: text,
 });
+const reasoningItem = (id = 'rs1'): StreamEvent => ({
+  type: 'response.output_item.added', sequence_number: 1, output_index: 0,
+  item: { type: 'reasoning', id, summary: [] },
+} as never);
+const reasoningDelta = (id = 'rs1', text = '先想想'): StreamEvent => ({
+  type: 'response.reasoning.delta', sequence_number: 2, output_index: 0, item_id: id, content_index: 0, delta: text,
+});
 
 // a stand-in for the app's table: reads and writes name their file, the rest is left to the default
 const describe_: DescribeTool = (name, args) => {
@@ -141,5 +148,39 @@ describe('StatusTracker', () => {
     tracker.onPhase(phase('model', 1));
     tracker.onEvent(call('a', 'read_file', '{"path":"a.md"}'));
     expect(tracker.status).toEqual({ kind: 'work', text: '在忙' });
+  });
+
+  it('shows thinking while reasoning streams, hands over to a tool call, and falls back next round', () => {
+    const { tracker } = setup();
+    tracker.onPhase(phase('model', 1));
+    expect(tracker.status).toEqual({ kind: 'think', text: '' });
+    tracker.onEvent(reasoningItem());
+    expect(tracker.status).toEqual({ kind: 'thinking', text: '' });
+    tracker.onEvent(reasoningDelta());
+    expect(tracker.status?.kind).toBe('thinking');
+    tracker.onEvent(call('a', 'read_file', '{"path":"a.md"}'));
+    expect(tracker.status?.kind).toBe('read');
+    tracker.onPhase(phase('tools', 1, ['read_file']));
+    expect(tracker.status?.kind).toBe('read');
+    tracker.onPhase(phase('model', 2));
+    expect(tracker.status).toEqual({ kind: 'think', text: '' });
+    tracker.onPhase(phase('tools', 2, []));
+    expect(tracker.status?.kind).toBe('think');
+    tracker.onPhase(phase('model', 2));
+    tracker.onEvent(reasoningDelta('rs2'));
+    expect(tracker.status?.kind).toBe('thinking');
+  });
+
+  it('a tool round with no calls and no fresh reasoning stays on the think fallback', () => {
+    const { tracker } = setup();
+    tracker.onPhase(phase('model', 1));
+    tracker.onEvent(reasoningDelta());
+    expect(tracker.status?.kind).toBe('thinking');
+    tracker.onPhase(phase('tools', 1, []));
+    expect(tracker.status).toEqual({ kind: 'think', text: '' });
+    tracker.onPhase(phase('model', 2));
+    expect(tracker.status?.kind).toBe('think');
+    tracker.onPhase(phase('tools', 2, []));
+    expect(tracker.status).toEqual({ kind: 'think', text: '' });
   });
 });
