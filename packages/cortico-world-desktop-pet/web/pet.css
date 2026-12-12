@@ -124,7 +124,7 @@ body.desk .floor{display:none}
 .status-icon{display:flex; flex:none; color:color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink))}
 .status-icon svg{width:calc(14px * var(--bubble-font, 1)); height:calc(14px * var(--bubble-font, 1)); overflow:visible}
 .status[data-kind="think"]{justify-content:center}
-.status[data-kind="think"] .status-icon svg{width:calc(24px * var(--bubble-font, 1)); height:calc(24px * var(--bubble-font, 1)); animation:spin 4s linear infinite}
+.status[data-kind="think"] .status-icon svg{width:calc(18px * var(--bubble-font, 1)); height:calc(18px * var(--bubble-font, 1)); animation:spin 4s linear infinite}
 .status-icon svg, .status-icon svg *{transform-box:fill-box; transform-origin:center}
 .status .scan{animation:status-read 1.8s ease-in-out infinite}
 .status .flap{transform-origin:center bottom; animation:status-browse 1.6s ease-in-out infinite}
@@ -177,7 +177,7 @@ body.desk .floor{display:none}
   flex:none; align-self:center; position:relative;
   width:calc(14px * var(--bubble-font, 1)); height:calc(14px * var(--bubble-font, 1));
   border-radius:50%; border:2px solid color-mix(in srgb, var(--warn) 30%, transparent); border-top-color:var(--warn);
-  animation:spin .6s linear infinite;
+  animation:spin .6s linear infinite; transition:border-color var(--motion-fast) ease;
 }
 .mcp-chip.done .mcp-chip-icon{animation:none; border-color:color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink))}
 .mcp-chip.done .mcp-chip-icon::after{
@@ -186,6 +186,7 @@ body.desk .floor{display:none}
   border:solid color-mix(in srgb, var(--skin-eye) 78%, var(--skin-ink));
   border-width:0 calc(2px * var(--bubble-font, 1)) calc(2px * var(--bubble-font, 1)) 0;
   transform:translate(-50%, -58%) rotate(45deg);
+  animation:mcp-in .18s ease-out;
 }
 .mcp-chip.fail .mcp-chip-icon{display:none}
 .mcp-chip-name{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
