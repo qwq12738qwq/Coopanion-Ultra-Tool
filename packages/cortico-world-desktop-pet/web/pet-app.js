@@ -526,6 +526,7 @@ function onOrder(m) {
     case 'said-withdrawn': withdrawLine(m.cursor); break;
     case 'status': setStatus(m.status); break;
     case 'mcp-call': onMcpCall(m); break;
+    case 'satellite': onSatellite(m); break;
     case 'dialog': queue.push({ kind: 'dialog', id: m.id, d: m }); holdRoam(20); break;
     case 'dialog-update': updateDialog(m); break;
     case 'dialog-close': endDialog(m.id); break;
@@ -637,11 +638,11 @@ function openBubble(kind, html) {
  * the bubble growing as it goes and wrapping where the whole line wraps; the caret is measured in, so it does not
  * push a word down while typing.
  */
-function fitLine(text) {
-  const p = bubble.querySelector('.b-text');
+function fitLine(text, el = bubble) {
+  const p = el.querySelector('.b-text');
   p.textContent = text;
   p.append(Object.assign(document.createElement('span'), { className: 'caret' }));
-  bubble.style.maxWidth = balancedWidth(bubble) + 'px';
+  el.style.maxWidth = balancedWidth(el) + 'px';
   p.replaceChildren();
 }
 const isCssAnimation = (a) => a instanceof CSSAnimation || a instanceof CSSTransition;
@@ -854,8 +855,7 @@ function hushForTalkKey(down) {
   for (const q of [item, ...queue]) if (q) q.hushed = true;
 }
 
-function typeText(it, text, dt, anchors) {
-  const p = bubble.querySelector('.b-text');
+function typeText(it, text, dt, anchors, p = bubble.querySelector('.b-text')) {
   if (!p || it.shown >= text.length) return;
   if (talkKeyDown) it.hushed = true;
   if (it.spoken !== text && !it.rush && !it.hushed) { it.spoken = text; speech.begin(text); }
@@ -1289,7 +1289,7 @@ function openInput() {
   const expand = prefs.bot?.buttons?.chat
     ? `<button class="b-expand" type="button" aria-label="${esc(t('bubble.expand'))}" title="${esc(t('bubble.expand'))}">${ICONS.expand}</button>`
     : '';
-  openBubble('ask', `${sideColumn(t('bubble.close'), false, true)}<div class="b-imgs" hidden></div><form class="b-own b-type"><textarea rows="1" autocomplete="off" placeholder="${esc(t('bubble.typePlaceholder'))}" aria-label="${esc(t('bubble.typeLabel'))}"></textarea><span class="b-acts"><span class="b-count" hidden></span>${expand}<button type="submit" aria-label="${esc(t('bubble.send'))}" title="${esc(t('bubble.send'))}">${ICONS.send}</button></span></form><span class="b-hint b-limit" role="status" hidden></span><span class="b-hint b-note" hidden></span>`);
+  openBubble('ask', `${sideColumn(t('bubble.close'), false, true)}<div class="b-imgs" hidden></div><form class="b-own b-type"><textarea rows="1" autocomplete="off" placeholder="${esc(t('bubble.typePlaceholder'))}" aria-label="${esc(t('bubble.typeLabel'))}"></textarea><span class="b-acts"><span class="b-count" hidden></span>${expand}<button type="button" class="b-prio" aria-pressed="false">${ICONS.bolt}</button><button type="submit" aria-label="${esc(t('bubble.send'))}" title="${esc(t('bubble.send'))}">${ICONS.send}</button></span></form><span class="b-hint b-limit" role="status" hidden></span><span class="b-hint b-note" hidden></span>`);
   const form = bubble.querySelector('form'), input = form.querySelector('textarea');
   const tray = bubble.querySelector('.b-imgs'), note = bubble.querySelector('.b-note');
   let shown = null, moving = [], wideAnim = null, heightAnim = null;
@@ -1466,6 +1466,10 @@ function openInput() {
     }
   });
   bubble.querySelector('.b-close').addEventListener('click', () => closeBubble());
+  // 插话优先:开时这次发送带 priority,世界先回一颗思考卫星;每次发送后复位
+  const prio = form.querySelector('.b-prio');
+  let prioOn = false;
+  prio.addEventListener('click', () => { prioOn = !prioOn; prio.setAttribute('aria-pressed', String(prioOn)); });
   // the chat page takes longer text and more images; the draft goes with it
   bubble.querySelector('.b-expand')?.addEventListener('click', () => {
     send({ t: 'expand', text: input.value, images: it.images });
@@ -1476,7 +1480,8 @@ function openInput() {
     const v = input.value.trim();
     if (it.pending || (!v && !it.images.length)) return;
     if (capped()) { shake(form); return; }
-    send({ t: 'text', text: v, ...(it.images.length ? { images: it.images.map(({ mime, base64, name }) => ({ mime, base64, name })) } : {}) });
+    send({ t: 'text', text: v, ...(prioOn ? { priority: true } : {}), ...(it.images.length ? { images: it.images.map(({ mime, base64, name }) => ({ mime, base64, name })) } : {}) });
+    prioOn = false; prio.setAttribute('aria-pressed', 'false');
     sfx.select(); body?.cue('cheer');
     closeBubble();
     if (prefs.saidBubbles) addLine('type', v, false, { images: it.images.length });
@@ -1814,6 +1819,113 @@ function trimMcpCalls() {
   }
 }
 function syncMcpPanel() { mcpPanel.hidden = mcpCalls.size === 0; }
+
+/* ---------- 提醒卫星:主气泡斜下方的小气泡,fork 的 pet_say 与插话乐观帧走这里 ---------- */
+/** 同时存在的卫星上限;满时最老的一颗先淡出让位。 */
+const SAT_MAX = 2;
+const satellitesBox = $('#satellites');
+/** 活跃卫星:{el, textEl, side, phase, shown, acc, spoken, text, holdUntil, fadeAt, dying, born};phase 为 thinking/speech/hold/fade。 */
+const satellites = [];
+
+function onSatellite(m) {
+  if (m.phase === 'speech' && Array.isArray(m.beats)) showSatelliteSpeech(m.beats);
+  else if (m.phase === 'thinking') acquireSatellite();
+}
+
+/** 新卫星先显示思考星形;speech 帧按到达顺序绑给最老的那颗思考卫星,没有等待中的就新建一颗直接说。 */
+function acquireSatellite() {
+  while (satellites.filter((s) => !s.dying).length >= SAT_MAX) retireSatellite(satellites.find((s) => !s.dying));
+  const el = document.createElement('div');
+  el.className = 'bubble say satellite';
+  el.innerHTML = `<span class="status-icon sat-icon">${ICONS.status_thinking}</span>`;
+  const sat = { el, textEl: null, side: 'right', phase: 'thinking', shown: 0, acc: 0, spoken: null, text: '', holdUntil: 0, fadeAt: -1, dying: false, born: T };
+  satellitesBox.append(el);
+  sat.side = pickSatelliteSide();
+  satellites.push(sat);
+  el.classList.add('pop');
+  placeSatellites(at()?.bubble);
+  return sat;
+}
+
+function showSatelliteSpeech(beats) {
+  const text = beats.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('');
+  const sat = satellites.find((s) => !s.dying && s.phase === 'thinking') ?? acquireSatellite();
+  sat.phase = 'speech';
+  sat.text = text;
+  sat.shown = 0; sat.acc = 0; sat.spoken = null;
+  sat.el.innerHTML = '<p class="b-text"></p>';
+  sat.textEl = sat.el.querySelector('.b-text');
+  sat.el.style.maxWidth = '';
+  fitLine(text, sat.el);
+  sat.el.classList.remove('pop'); void sat.el.offsetWidth; sat.el.classList.add('pop');
+  placeSatellites(at()?.bubble);
+}
+
+/** 两侧活跃数少者胜;平局选头部空间大的一侧。 */
+function pickSatelliteSide() {
+  const heads = satellites.filter((s) => !s.dying);
+  const left = heads.filter((s) => s.side === 'left').length;
+  const right = heads.length - left;
+  if (left !== right) return left < right ? 'left' : 'right';
+  const headX = at()?.bubble.x ?? innerWidth / 2;
+  return headX >= innerWidth - headX ? 'left' : 'right';
+}
+
+/** 让位:立即淡出(沿用 say 的淡出时长),到期由 stepSatellites 销毁。 */
+function retireSatellite(sat) {
+  if (!sat || sat.dying) return;
+  sat.dying = true;
+  sat.fadeAt = T;
+  sat.el.classList.add('fading');
+}
+
+function destroySatellite(sat) {
+  satellites.splice(satellites.indexOf(sat), 1);
+  sat.el.remove();
+}
+
+/** 卫星的打字、停留与淡出与主气泡 say 同款(typeText 与 fitLine 是同一管线);思考卫星超过 30 秒无发言即淡出(fork 失败兜底)。 */
+function stepSatellites(dt) {
+  for (const sat of [...satellites]) {
+    if (sat.dying || sat.phase === 'fade') {
+      if (T - sat.fadeAt >= LINE_FADE) destroySatellite(sat);
+      continue;
+    }
+    if (sat.phase === 'speech') {
+      typeText(sat, sat.text, dt, [], sat.textEl);
+      if (sat.shown >= sat.text.length) {
+        sat.phase = 'hold';
+        sat.holdUntil = T + (prefs.sayBubbleHoldSec || (1.6 + sat.text.length * .07) / prefs.bubbleSpeed);
+      }
+    } else if (sat.phase === 'thinking' && T - sat.born > 30) {
+      retireSatellite(sat);
+    } else if (sat.phase === 'hold' && T >= sat.holdUntil) {
+      sat.phase = 'fade';
+      sat.fadeAt = T;
+      sat.el.classList.add('fading');
+    }
+  }
+  placeSatellites(at()?.bubble);
+}
+
+/** 每帧按头部几何重排:同侧按创建顺序向下堆叠(各自实际高度 + CONTROL_GAP),与主气泡上下错开;无身体布局时藏起。 */
+function placeSatellites(a) {
+  const stacked = { left: 0, right: 0 };
+  for (const sat of satellites) {
+    const el = sat.el;
+    if (sat.dying) continue;
+    if (!a) { el.style.visibility = 'hidden'; continue; }
+    el.style.visibility = '';
+    const bw = el.offsetWidth, bh = el.offsetHeight;
+    const top = clamp(a.y + 18 * prefs.bubbleSize + stacked[sat.side], 8, Math.max(8, innerHeight - bh - 8));
+    stacked[sat.side] += bh + CONTROL_GAP;
+    const left = clamp(sat.side === 'right' ? a.x + 26 : a.x - bw - 26, 10, Math.max(10, innerWidth - bw - 10));
+    el.style.left = f(left) + 'px';
+    el.style.top = f(top) + 'px';
+    el.style.bottom = 'auto';
+    el.style.setProperty('--tail', f(tailAt(bw, a.x - left, prefs.bubbleSize)) + 'px');
+  }
+}
 
 /* ---------- microphone: open while `prefs.mic`, which the World turns on and off with a held talk key in hold mode ---------- */
 const { start: startMic, stop: stopMic } = createMic({ prefs, send, sendAudio: (data) => { if (ws && ws.readyState === 1) ws.send(data); } });
@@ -3172,6 +3284,7 @@ function tick(steps) {
       stepTalkMotion();
       stepLines();
       stepStatus();
+      stepSatellites(dt);
       const optionCount = item?.kind === 'ask' && !item.confirm && item.optsShown && !item.answered ? item.options.length : 0;
       setBody({ dialogOpen: !!item || !!listen.phase, optionCount, still: !menu.hidden });
       if (drawnScale.step(dt)) body?.set({ bounds: bounds() });

@@ -201,6 +201,7 @@ export const ICONS = {
   expand: icon('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
   // an arrow up: the typing box's send button, drawn on a round button
   send: icon('<path d="M12 18.5v-13M6.5 11 12 5.5l5.5 5.5"/>'),
+  bolt: icon('<path d="M13 2.5 4.5 14H10l-1 7.5L17.5 10H12z"/>'),
   // a page that opens in the browser
   external: icon('<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>'),
   // three stacked layers: the list of Worlds

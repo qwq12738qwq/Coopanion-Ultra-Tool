@@ -1402,8 +1402,11 @@ export class DesktopPetWorld implements World {
         const images = parseChatImages(msg.images, this.userName, petText(this.appLanguage).chat, this.t);
         if (!images.ok) { this.log?.warn(`打字框发来的图片没有收下:${images.reason}`); return; }
         if (!text && images.blobs.length === 0) return;
+        const priority = msg.priority === true;
+        // 插话优先:先给本页一颗思考卫星(乐观显示),标记随事件 meta 交给 persona 的 onDelivery
+        if (priority) this.server.sendPet({ t: 'satellite', phase: 'thinking' });
         void this.push('desktop-pet.message', 'desktop-pet.text', this.t.typed(this.userName, text), 'preempt',
-          { meta: { via: 'bubble', text }, ...(images.blobs.length ? { blobs: images.blobs } : {}) });
+          { meta: { via: 'bubble', text, ...(priority ? { priority: true } : {}) }, ...(images.blobs.length ? { blobs: images.blobs } : {}) });
         return;
       }
       case 'expand': {
@@ -2386,7 +2389,7 @@ export class DesktopPetWorld implements World {
    */
   tools(): ToolDef[] {
     const handlers: Record<string, ToolDef['handler']> = {
-      pet_say: (args) => this.say(args),
+      pet_say: (args, ctx) => this.say(args, ctx),
       pet_ask: (args) => this.askUser(args),
       pet_move_to: (args, ctx) => this.moveTo(args, ctx),
       pet_act: (args) => this.act(args),
@@ -2615,7 +2618,12 @@ export class DesktopPetWorld implements World {
     return { text: this.t.notConnected(tool, detail, this.userName), failed: true };
   }
 
-  private async say(args: Record<string, unknown>): Promise<ToolOutcome> {
+  /** The reminder satellite's spark frame, for the assembly layer to call; nothing calls it yet. */
+  showPrivilegeThinking(): boolean {
+    return this.server.sendPet({ t: 'satellite', phase: 'thinking' });
+  }
+
+  private async say(args: Record<string, unknown>, ctx?: ToolCallContext): Promise<ToolOutcome> {
     const script = typeof args.script === 'string' ? args.script : '';
     const shown = this.shownImages(args.images);
     if (!shown.ok) return { text: shown.reason, failed: true };
@@ -2623,8 +2631,11 @@ export class DesktopPetWorld implements World {
     const spoken = beats.some((b) => b.text || b.actions.length || b.anchors.length);
     if (!spoken && shown.blobs.length === 0) return { text: this.t.sayEmpty, failed: true };
     const id = nextId('s');
-    if (spoken && !this.server.sendPet({ t: 'say', id, beats })) return this.notConnected('pet_say');
-    void this.closeActivity();
+    // A fork's say (role 'notice') goes to a reminder satellite beside the main bubble, beats as they are.
+    const notice = ctx?.role === 'notice';
+    if (spoken && !this.server.sendPet(notice ? { t: 'satellite', phase: 'speech', beats } : { t: 'say', id, beats })) return this.notConnected('pet_say');
+    // A notice fork's say leaves the main task's activity and any open question alone.
+    if (!notice) void this.closeActivity();
     void this.record({ kind: 'say', beats: beats.map((b) => ({ text: b.text, ...moodOf(b.actions, this.vocab()) })) }, beats.map((b) => b.text).join(''), shown.blobs);
     if (!spoken) return { text: this.t.imagesShown(shown.blobs.length, this.chat.size > 0) };
     const now = Date.now();
@@ -2633,8 +2644,8 @@ export class DesktopPetWorld implements World {
     const free = this.sayEnds.at(-1)?.at ?? now;
     const waitSec = (free - now) / 1000;
     this.sayEnds.push({ id, at: free + selfSec * 1000 });
-    const replaced = this.ask?.question ?? null;
-    if (this.ask) this.setAsk(null);
+    const replaced = notice ? null : this.ask?.question ?? null;
+    if (!notice) this.setAsk(null);
     return { text: this.t.sayReceipt({ waitSec, selfSec, chatOpen: this.chat.size > 0, replaced, dropped, images: shown.blobs.length }) };
   }
 
