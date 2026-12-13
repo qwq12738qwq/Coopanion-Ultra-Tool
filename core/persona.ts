@@ -206,7 +206,7 @@ const HANDOFF_COOLDOWN_MS = 120_000;
 const REPORT_NUDGE_LIMIT = 2;
 /** 一批里工具调用总数(含只读)达到此数且全程没说话,同样算欠汇报。 */
 const REPORT_CALLS_TRIGGER = 8;
-/** 账本续跑连击上限:账本指纹不变且无新用户消息的续跑到此数即停,park 到账本变化或人再下指令。 */
+/** 账本续跑连击上限(无进展连续批数):连续这么多续跑批无进展即停续,park 到出现进展或人再下指令。 */
 const RESUME_STREAK_LIMIT = 3;
 /** 账本注入的条目上限。 */
 const LEDGER_INJECT_MAX = 5;
@@ -230,6 +230,22 @@ function truncateReceiptText(text: string, cap: number): string {
   const tail = cap - head;
   const omitted = text.length - cap;
   return `${text.slice(0, head)}…[truncated ${omitted} of ${text.length} chars; call again with a narrower query or page for the rest]${text.slice(text.length - tail)}`;
+}
+
+/** 稳定序列化(对象键排序,数组保序),供写调用指纹;参数原文不留存,只判等。 */
+function stableArgsText(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? String(value);
+  if (Array.isArray(value)) return `[${value.map(stableArgsText).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${stableArgsText(obj[k])}`).join(',')}}`;
+}
+
+/** 写调用指纹:工具名 + 参数稳定序列化的 FNV-1a 32 位哈希。 */
+function writeCallPrint(name: string, args: Record<string, unknown>): string {
+  const text = `${name}\n${stableArgsText(args)}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return `${name}:${(hash >>> 0).toString(16)}`;
 }
 
 /** 标题行(至多三个前导空格);1 为井号个数,即标题级数。 */
@@ -307,9 +323,17 @@ export function coopanionPersona(Base: typeof Cormini) {
     private batchOpen = false;
     /** 连续零汇报批次里已追问的次数;汇报过或用户新开一批即清零。 */
     private reportNudges = 0;
-    /** 账本续跑连击次数与上次指纹(active 条目文本排序集合);账本变化、新用户消息或账本清空即清零。 */
+    /** 账本续跑连击次数与上次 todo 指纹(active 条目文本排序集合);出现进展(四路信号任一)、账本清空即清零。 */
     private resumeStreak = 0;
     private resumeFingerprint: string | null = null;
+    /** 本批写/act 调用指纹集(累积中);与 ledgerGuardUsed 同两处复位(批开始、批末清零)。 */
+    private batchWriteSet = new Set<string>();
+    /** 本批写指纹集排序串:批末清零点从 batchWriteSet 快照,清零后供续跑判定读取;批开始复位空串。 */
+    private batchWritePrints = '';
+    /** 上一判定批次的写指纹集排序串;仅有写调用的判定批次更新,与本批比对判主信号进展。 */
+    private lastWritePrints: string | null = null;
+    /** 上次判定批次观测的 git HEAD 短哈希;首次观测只建基线不给分。 */
+    private gitHeadBaseline: string | null = null;
     /** 本批账本守卫是否已拒过一次 end_turn;批的开始清零。 */
     private ledgerGuardUsed = false;
     /** 特权旁路 fork 是否在途(单飞:在途期间新优先事件不再叉);fork 结束清零。 */
@@ -616,7 +640,10 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           handler: async (args: Record<string, unknown>, ctx: ToolCallContext) => {
             // 先计数后截断:计数按调用计(成败与回执长短无关),截断只改存进会话的回执文本。
             if (def.tags.includes('speak')) this.batchSpoke++;
-            else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) this.batchWork++;
+            else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) {
+              this.batchWork++;
+              this.batchWriteSet.add(writeCallPrint(def.name, args));
+            }
             if (!def.endsTurn) this.batchCalls++;
             args = this.normalizeToolArgs(def, args);
             // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
@@ -662,6 +689,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.batchSpoke = 0;
         this.batchTask = false;
         this.ledgerGuardUsed = false;
+        this.batchWriteSet.clear();
+        this.batchWritePrints = '';
         if (task) this.reportNudges = 0;
       }
       if (task) this.batchTask = true;
@@ -705,26 +734,44 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       }
     }
 
+    /** 当前 git HEAD 短哈希(status().head);无仓库、无提交或抛错时无信号,返回 null。 */
+    private gitHeadNow(): string | null {
+      try {
+        return this.git.status().head;
+      } catch {
+        return null;
+      }
+    }
+
     /**
      * 账本自动续跑:账本有 active 目标且本批做过非 end_turn 调用时注入续跑通知并返回 true
-     * (调用方据此跳过汇报门槛,同批只注入一条)。指纹(active 条目排序集)不变又无新用户消息的
-     * 连击到 RESUME_STREAK_LIMIT 即停续,park 到账本变化或新消息;零调用批不续也不计连击。
+     * (调用方据此跳过汇报门槛,同批只注入一条)。停续的定义是「连续 N 个续跑批无进展」,
+     * 到 RESUME_STREAK_LIMIT 即停。进展为四路任一成立(任一成立即清零连击):
+     * 本批有写类调用且写指纹集与上一个有写批次不同(主信号;完全相同的重复写不给分)、
+     * todo 指纹变化、git HEAD 变化(辅证;主要作业面 mcp/ 被 gitignore,HEAD 看不见那里的
+     * 进展,由主信号兜底;首次观测只建基线不给分)、新用户消息。零调用批不续、不计连击,
+     * 三个指纹存储仅在走到判定的批次更新。
      */
-    private resumeFromLedger(calls: number, spoke: number, task: boolean): boolean {
+    private resumeFromLedger(calls: number, spoke: number, task: boolean, work: number): boolean {
       const { active } = this.todoLedger();
       if (!active.length) {
         this.resumeStreak = 0;
         this.resumeFingerprint = null;
+        this.lastWritePrints = null;
+        this.gitHeadBaseline = null;
         return false;
       }
       if (calls === 0 || !this.core) return false;
       const fingerprint = [...active].sort().join('\n');
-      if (task || fingerprint !== this.resumeFingerprint) {
-        this.resumeStreak = 0;
-        this.resumeFingerprint = fingerprint;
-      } else {
-        this.resumeStreak++;
-      }
+      const head = this.gitHeadNow();
+      const progress = task
+        || fingerprint !== this.resumeFingerprint
+        || (work > 0 && this.batchWritePrints !== this.lastWritePrints)
+        || (head !== null && this.gitHeadBaseline !== null && head !== this.gitHeadBaseline);
+      this.resumeFingerprint = fingerprint;
+      if (work > 0) this.lastWritePrints = this.batchWritePrints;
+      if (head !== null) this.gitHeadBaseline = head;
+      this.resumeStreak = progress ? 0 : this.resumeStreak + 1;
       if (this.resumeStreak >= RESUME_STREAK_LIMIT) return false;
       if (spoke === 0) this.nudgePending = true;
       this.core.injectInternal(
@@ -759,9 +806,11 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       this.batchTask = false;
       this.batchCalls = 0;
       this.ledgerGuardUsed = false;
+      this.batchWritePrints = [...this.batchWriteSet].sort().join('\n');
+      this.batchWriteSet.clear();
       if (spoke > 0) { this.reportNudges = 0; this.nudgePending = false; }
       if (!this.core) return;
-      if (this.resumeFromLedger(calls, spoke, task)) return;
+      if (this.resumeFromLedger(calls, spoke, task, work)) return;
       if (spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
       if (work === 0 && !task && !this.nudgePending && calls < REPORT_CALLS_TRIGGER) return;
       this.reportNudges++;

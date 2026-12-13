@@ -768,17 +768,50 @@ describe('todo.md 任务账本自动续跑', () => {
     expect(g.injected).toHaveLength(0);
   });
 
-  it('账本不变的续跑连击达上限停续,账本变化后恢复', async () => {
+  it('无进展(只读批×4、账本不变)续跑连击达上限停续,账本变化后恢复', async () => {
     const g = ledgerPersona();
     g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    writeFileSync(join(g.dir, 'seed.md'), 'seed');
     for (let k = 0; k < 4; k++) {
-      await g.batch(async () => { await g.call('write_file', { path: `f${k}.md`, content: 'x' }); });
+      await g.batch(async () => { await g.call('read_file', { path: 'seed.md' }); });
     }
     expect(g.resumes()).toHaveLength(3);
     g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the revised report\n');
-    await g.batch(async () => { await g.call('write_file', { path: 'f5.md', content: 'x' }); });
+    await g.batch(async () => { await g.call('read_file', { path: 'seed.md' }); });
     expect(g.resumes()).toHaveLength(4);
     expect(g.resumes()[3]).toContain('revised report');
+  });
+
+  it('连续不同写调用批批有进展时不 park(todo 文本不变也续满)', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    for (let k = 0; k < 4; k++) {
+      await g.batch(async () => { await g.call('write_file', { path: `w${k}.md`, content: `content-${k}` }); });
+    }
+    expect(g.resumes()).toHaveLength(4);
+  });
+
+  it('重复同一写调用按无进展计,连击达上限停续', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    for (let k = 0; k < 4; k++) {
+      await g.batch(async () => { await g.call('write_file', { path: 'same.md', content: 'same' }); });
+    }
+    expect(g.resumes()).toHaveLength(3);
+  });
+
+  it('只读批遇 HEAD 变化也算进展清零连击', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    writeFileSync(join(g.dir, 'seed.md'), 'seed');
+    const heads = ['aaa', 'aaa', 'bbb', 'bbb', 'bbb', 'bbb'];
+    let gi = 0;
+    (g.p.memory.git as unknown as { status: () => { head: string | null } }).status =
+      () => ({ head: heads[Math.min(gi++, heads.length - 1)]! });
+    for (let k = 0; k < 6; k++) {
+      await g.batch(async () => { await g.call('read_file', { path: 'seed.md' }); });
+    }
+    expect(g.resumes()).toHaveLength(5);
   });
 
   it('end_turn 账本守卫:汇报后仍有 open 目标被拒一次,标记 blocked 的下一批放行', async () => {
