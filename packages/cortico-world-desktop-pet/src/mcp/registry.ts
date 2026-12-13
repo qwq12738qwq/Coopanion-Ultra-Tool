@@ -38,6 +38,11 @@ export interface McpRegistryOptions {
    * 调用结果与异常原样透传；没有这个回调就不发帧。
    */
   onCall?: (frame: McpCallFrame) => void;
+  /**
+   * Shared MCP mode state, owned by the assembly layer. In normal mode this exit refuses
+   * write/act tools without executing them; absent means dev.
+   */
+  modeRef?: { mode: 'dev' | 'normal' };
 }
 
 /** One service and the tools it contributed to the last build. */
@@ -233,9 +238,13 @@ export class McpRegistry {
     this.emitCall({ t: 'mcp-call', seq, state: 'start', service: id, tool });
     try {
       const entry = this.entries.get(id);
+      // 普通模式兜底:内层工具带 write/act 标签时不执行(只读判定尊重服务声明的 readOnlyHint 所得标签)。
+      const view = entry?.tools.find((t) => t.name === tool);
       const outcome: ToolOutcome = !entry
         ? { text: `There is no MCP service with id ${id}.`, failed: true }
-        : await entry.service.call(tool, args, { signal: ctx.signal });
+        : this.opts.modeRef?.mode === 'normal' && view && (view.tags.includes('write') || view.tags.includes('act'))
+          ? { text: `MCP tool ${tool} on service ${id} is not available in normal mode: write tools are disabled; only read-only tools can be called.`, failed: true }
+          : await entry.service.call(tool, args, { signal: ctx.signal });
       this.emitCall({ t: 'mcp-call', seq, state: outcome.failed ? 'fail' : 'done', service: id, tool });
       return outcome;
     } catch (err) {

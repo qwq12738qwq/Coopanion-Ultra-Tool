@@ -97,6 +97,8 @@ export interface DesktopPetAssembly {
   workspaceDir?(): string;
   /** The MCP directory, `<workspaceDir>/mcp`, each service in `<id>/`; absent means no MCP services. */
   mcpDir?(): string;
+  /** Shared MCP mode state owned by the assembly layer; absent means dev. See `DesktopPetWorldOptions.mcpModeRef`. */
+  mcpModeRef?: { mode: 'dev' | 'normal' };
   /** Called after the bot changed its own settings (`pet_set`). */
   onBotChange?(): void;
   /** Called when the pet window comes onto the desktop or leaves it (`onDesktop` of the pet panel's state). */
@@ -145,6 +147,7 @@ export function desktopPetDefinition(assembly: DesktopPetAssembly = {}): WorldDe
         packRoots: () => [join(ctx.dataDir, 'figures'), ...assembly.packRoots?.() ?? []],
         packDir: () => join(ctx.dataDir, 'figures'),
         mcpDir,
+        mcpModeRef: assembly.mcpModeRef,
         // the app that named a workspace kept its services beside the deployment's data until they moved
         mcpPreviousDir: workspace && !assembly.mcpDir ? join(ctx.dataDir, 'mcp') : undefined,
         // a service's key is the deployment's; records hold the name `mcp.<id>.<NAME>`, the `.env` the spelling

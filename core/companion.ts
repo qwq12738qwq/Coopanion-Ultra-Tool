@@ -428,6 +428,8 @@ async function cormini() {
 }
 
 export async function main(): Promise<void> {
+  /** The one shared MCP mode state for Persona and the pet World; the Persona persists it in its state. */
+  const mcpModeRef: { mode: 'dev' | 'normal' } = { mode: 'dev' };
   let pet: DesktopPetWorld | null = null;
   /** Set once the bot exists; the pet's menu reads it only after the pet page connects. */
   let bus: WakeBus | null = null;
@@ -485,6 +487,7 @@ export async function main(): Promise<void> {
       telemetry?.count('cuaAsked');
       if (answer === 'yes') telemetry?.count('cuaGranted');
     },
+    mcpModeRef,
     onBotChange: () => (notice as NoticeWorld | null)?.acceptCurrent(),
     onSkin: (skin) => followPetLook(join(deploymentRoot(), DEPLOYMENT), skin, (pet as DesktopPetWorld | null)?.packs() ?? [], language()),
   });
@@ -539,6 +542,7 @@ export async function main(): Promise<void> {
       const cfg = loaded.config;
       const persona = new base.Persona({
         memoryDir: loaded.memoryDir,
+        mcpModeRef,
         context: () => cfg.context,
         rounds: { ...cfg.rounds },
         worlds,

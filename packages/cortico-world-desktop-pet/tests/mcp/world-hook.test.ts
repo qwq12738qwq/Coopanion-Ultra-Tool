@@ -267,3 +267,26 @@ describe('mcp_register files', () => {
     expect(existsSync(join(mcpDir, 'empty'))).toBe(false);
   });
 });
+
+describe('MCP 模式（世界 handler）', () => {
+  it('normal 下 mcp_register 不触达注册表且 snapshot 带 mcpMode,dev 下放行到原校验', async () => {
+    const ref: { mode: 'dev' | 'normal' } = { mode: 'normal' };
+    const world = makeWorld({ mcpModeRef: ref });
+    const calls: string[] = [];
+    const registry = {
+      ...fakeRegistry(),
+      register: async () => { calls.push('register'); return { ok: true, service: { id: 'x', name: 'X', tools: [] } }; },
+      unregister: async () => { calls.push('unregister'); return { ok: true, service: {} }; },
+    } as unknown as McpRegistry;
+    useRegistry(world, registry);
+    const reg = world.tools().find((t) => t.name === 'mcp_register')!;
+    const blocked = await reg.handler!({ id: 'x', name: 'X', files: [{ path: 'index.mjs', content: 'x' }] }, {} as never) as { text: string; failed?: boolean };
+    expect(blocked.failed).toBe(true);
+    expect(blocked.text).toContain('normal');
+    expect(calls).toEqual([]);
+    expect((world as unknown as { snapshot(): Record<string, unknown> }).snapshot().mcpMode).toBe('normal');
+    ref.mode = 'dev';
+    const through = await reg.handler!({ id: 'x', name: 'X', files: [] }, {} as never) as { text: string; failed?: boolean };
+    expect(through.text).not.toContain('normal mode');
+  });
+});

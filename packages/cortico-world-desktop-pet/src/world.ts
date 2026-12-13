@@ -305,6 +305,8 @@ export interface DesktopPetWorldOptions {
   mcpPreviousDir?: string;
   /** The MCP directory (`<workspaceDir>/mcp`); without it the World has no MCP services and no MCP tools. */
   mcpDir?: string;
+  /** Shared MCP mode state, owned by the assembly layer and mutated by the mode frame; absent means dev. */
+  mcpModeRef?: { mode: 'dev' | 'normal' };
   /** A service's key, by the name `mcp.<id>.<NAME>`; absent, services get none. */
   mcpSecret?: (name: string) => string;
   /** Writes one, from the MCP panel; absent, the panel offers no key box. */
@@ -1123,6 +1125,7 @@ export class DesktopPetWorld implements World {
       language: this.appLanguage,
       user: this.userName,
       mic: this.micOpen(),
+      mcpMode: this.opts.mcpModeRef?.mode ?? 'dev',
       voice: this.voiceBrief(),
       micDevice: this.cfg.asr.mic.deviceId,
       status: this.status.status,
@@ -1459,6 +1462,7 @@ export class DesktopPetWorld implements World {
         return;
       }
       case 'control': return this.onControl(String(msg.action));
+      case 'mode': return this.onModeFrame(msg);
       case 'dialog': {
         const settle = this.dialogs.get(String(msg.id));
         if (!settle) return;
@@ -1480,6 +1484,20 @@ export class DesktopPetWorld implements World {
         return;
       }
     }
+  }
+
+  /**
+   * The pet window's MCP mode switch (`{t:'mode', mode}`): the button's own disable state is the
+   * first gate; here it is a backstop — while a conversation is in progress (an ask is pending,
+   * listening is open, or a composer draft is held) the switch is ignored. Otherwise the shared
+   * mode state is written and the bot is told through an ordinary `desktop-pet.mode` event.
+   */
+  private onModeFrame(msg: PageMessage): void {
+    const mode = msg.mode;
+    if (mode !== 'dev' && mode !== 'normal') return;
+    if (this.ask || this.listenOpen || this.draft !== null) return;
+    if (this.opts.mcpModeRef) this.opts.mcpModeRef.mode = mode;
+    void this.push('desktop-pet.mode', 'desktop-pet.mode', `[system] MCP mode is now ${mode}.`, 'flush', { meta: { mode } });
   }
 
   private onControl(action: string): void {
@@ -2471,6 +2489,7 @@ export class DesktopPetWorld implements World {
         onChange: () => this.reloadTools(),
         // 服务调用的生命周期帧走独立通道发给桌宠页；页没连上时 `sendPet` 只回 false，不影响调用
         onCall: (frame) => { this.server.sendPet(frame); },
+        ...(this.opts.mcpModeRef ? { modeRef: this.opts.mcpModeRef } : {}),
       });
       await this.mcp.start();
     } catch (err) {
@@ -2493,6 +2512,7 @@ export class DesktopPetWorld implements World {
   /** `mcp_register`: writes the service under `<mcpDir>/<id>`, starts it, and keeps it only if it lists tools. */
   private async mcpRegister(args: Record<string, unknown>): Promise<ToolOutcome> {
     const t = this.t;
+    if (this.opts.mcpModeRef?.mode === 'normal') return { text: 'mcp_register is not available in normal MCP mode: MCP services cannot be added or removed here. Switch to dev mode to change services.', failed: true };
     if (!this.mcp) return { text: t.mcpOff('mcp_register'), failed: true };
     const id = typeof args.id === 'string' ? args.id.trim() : '';
     const name = typeof args.name === 'string' ? args.name.trim() : '';
@@ -2519,6 +2539,7 @@ export class DesktopPetWorld implements World {
   /** `mcp_unregister`: a pet service only; the person's installs are refused with the reason. */
   private async mcpUnregister(args: Record<string, unknown>): Promise<ToolOutcome> {
     const t = this.t;
+    if (this.opts.mcpModeRef?.mode === 'normal') return { text: 'mcp_unregister is not available in normal MCP mode: MCP services cannot be added or removed here. Switch to dev mode to change services.', failed: true };
     if (!this.mcp) return { text: t.mcpOff('mcp_unregister'), failed: true };
     const id = typeof args.id === 'string' ? args.id.trim() : '';
     const state = this.serviceState(id);

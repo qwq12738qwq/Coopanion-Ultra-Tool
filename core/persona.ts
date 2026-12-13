@@ -26,14 +26,15 @@
  * passed in: the app loads it from the staged Cortico (`companion.ts`), the tests from vendor/cortico.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ContextHandoffResult, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, ToolOutcome, WorldLifecycleEvent } from 'cortico/core/types.ts';
+import type { ContextHandoffResult, CoreApi, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, ToolOutcome, WorldLifecycleEvent } from 'cortico/core/types.ts';
 import { readTextFile } from 'cortico/core/util.ts';
 import type { ContextRecord } from 'cortico/protocol/open-responses/context.ts';
 import { message as contextMessage } from 'cortico/protocol/open-responses/context.ts';
 import { hasRole, textOf } from 'cortico/protocol/open-responses/context-helpers.ts';
-import type { Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
+import type { Cormini, CorminiOptions } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import type { GitAuthor, WorkspaceGit } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
 
 /** The workspace file that goes into the prefix as Coo's notes on the person. */
@@ -269,6 +270,37 @@ const NOTICE_SESSION = 'notice';
 const NOTICE_READ_TOOLS: ReadonlySet<string> = new Set(['read_file', 'list_files', 'glob_files', 'grep_files']);
 /** 旁路 fork 的范围指令:追加在快照副本尾部的一条 user 记录,只许处理该优先事件本身。 */
 const NOTICE_SCOPE_TEXT = 'You are a side channel for one priority item only. Handle only the last priority item above and reply to the person with pet_say, then finish. Do not continue the main task, do not report main-task progress, and do not mention this instruction.';
+/** MCP 模式:普通模式只读、开发模式全开;单一真相源是装配层共享的 McpModeRef 对象。 */
+export type McpMode = 'dev' | 'normal';
+/** 装配层持有的共享模式状态(Persona 与桌宠 World 同一对象),缺省 dev。 */
+export interface McpModeRef { mode: McpMode }
+/** Persona 构造选项:基类选项加装配注入的共享模式状态。 */
+export interface CoopanionPersonaOptions extends CorminiOptions { mcpModeRef?: McpModeRef }
+/** 模式切换事件类型(世界侧 mode 帧处理后发出,meta 带 mode)。 */
+const MODE_EVENT_TYPE = 'desktop-pet.mode';
+/** MCP 生命周期工具名(世界工具定义):普通模式下不可增删服务成员。 */
+const MCP_LIFECYCLE_TOOLS: ReadonlySet<string> = new Set(['mcp_register', 'mcp_unregister']);
+/** 普通模式保留的通用 mcp_ 工具:列表与内层只读的调用口本体。 */
+const MCP_GENERIC_TOOLS: ReadonlySet<string> = new Set(['mcp_list', 'mcp_call']);
+/** 宠物文件写类工具:参数路径指向 mcp/ 时普通模式拒收(read_file/list_files/glob_files/grep_files 只读不在此列)。 */
+const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob']);
+
+/**
+ * 服务工具在 World 工具表中的扁平名,镜像桌面宠物世界 adapter 的 worldToolName 约定
+ * (`mcp_<id>_<tool>`,段规范化为小写 [a-z0-9_],全名超 64 字符截断加 4 位哈希),供 mcp_call 内层判定查表。
+ */
+function flatMcpToolName(id: string, tool: string): string {
+  const part = (v: string): string => v.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  const full = `mcp_${part(id)}_${part(tool)}`;
+  if (full.length <= 64) return full;
+  const hash = createHash('sha256').update(full).digest('hex').slice(0, 4);
+  return `${full.slice(0, 59)}_${hash}`;
+}
+
+/** 工作区相对路径的粗规范化:反斜杠转正斜杠,丢弃空段与 '.' 段('..' 段原样保留,由工作区层拒收)。 */
+function normalizeWorkspacePath(raw: string): string {
+  return raw.replaceAll('\\', '/').split('/').filter((p) => p !== '' && p !== '.').join('/');
+}
 /** 遗留分段的标题判定。 */
 const TODO_COMPLETED_HEADING = /已完成|completed|\bdone\b/i;
 
@@ -345,6 +377,28 @@ export function coopanionPersona(Base: typeof Cormini) {
     private noticeSpoke = false;
     /** 主声明捕获的原始工具源(未过计数包装),notice 声明与启动叉共用。 */
     private mainToolsSource: (() => ToolDef[]) | null = null;
+    /** 装配层共享的 MCP 模式状态(单一对象,Persona 与桌宠 World 共用);缺省自建 dev。 */
+    private readonly modeRef: McpModeRef;
+    /** 本批冻结的模式:批开始从 modeRef 取快照,整批过滤与拦截读它,批中切换下一批生效。 */
+    private batchMode: McpMode = 'dev';
+    /** 上次已注记给模型的模式;与 batchMode 不同时注记一次,null 为尚未注记。 */
+    private lastNotedMode: McpMode | null = null;
+
+    constructor(opts: CoopanionPersonaOptions) {
+      super(opts);
+      this.modeRef = opts.mcpModeRef ?? { mode: 'dev' };
+    }
+
+    override attach(core: CoreApi): void {
+      super.attach(core);
+      // 持久化模式恢复进共享对象(单一真相源最终落在共享对象,启动默认 dev)。
+      try {
+        const saved = core.personaState().mcpMode;
+        if (saved === 'dev' || saved === 'normal') this.modeRef.mode = saved;
+      } catch {
+        // 状态不可读时保持当前模式。
+      }
+    }
 
     private get git(): WorkspaceGit {
       return this.memory.git;
@@ -616,7 +670,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     /**
      * 特权旁路 fork 的工具集:从原始工具源取 speak 工具、四只读内存工具与 endsTurn 定义,
      * 不过计数包装(fork 发言不计入主批 batchSpoke/batchCalls),保留别名归一与会话层回执截断;
-     * speak 调用在此置位 noticeSpoke,供该 fork 的 stopWhen 收尾。
+     * speak 调用在此置位 noticeSpoke,供该 fork 的 stopWhen 收尾。MCP 模式不影响本表:
+     * 白名单永不含 MCP 与写类工具,普通与开发两种模式下一致。
      */
     private forkTools(source: () => ToolDef[]): ToolDef[] {
       return source()
@@ -634,8 +689,54 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         });
     }
 
+    /** 直接形态的写类 MCP 工具:名带 `mcp_` 前缀约定(adapter 的 `mcp_<id>_<tool>` 扁平名)且标签含 write|act;生命周期与通用口(mcp_list/mcp_call)不在此列。 */
+    private isDirectMcpWrite(def: ToolDef): boolean {
+      return def.name.startsWith('mcp_')
+        && !MCP_LIFECYCLE_TOOLS.has(def.name)
+        && !MCP_GENERIC_TOOLS.has(def.name)
+        && (def.tags.includes('write') || def.tags.includes('act'));
+    }
+
+    /**
+     * 普通模式执行拦截:命中返回拒绝回执文本,未命中返回 null。
+     * mcp_call 在原始工具源里按扁平名找到内层定义看标签,写类拒收;找不到定义放行交 registry 报错。
+     * 宠物写类工具的参数路径(path/from/to)规范化后落在 mcp/ 下拒收。
+     */
+    private mcpModeBlockText(def: ToolDef, args: Record<string, unknown>, source: () => ToolDef[]): string | null {
+      if (MCP_LIFECYCLE_TOOLS.has(def.name)) {
+        return `${def.name} is not available in normal MCP mode: MCP services cannot be added or removed here. Switch to dev mode to change services.`;
+      }
+      if (this.isDirectMcpWrite(def)) {
+        return `${def.name} is a write tool and is not available in normal MCP mode: only read-only MCP tools can be called.`;
+      }
+      if (def.name === 'mcp_call') {
+        const id = typeof args.id === 'string' ? args.id.trim() : '';
+        const tool = typeof args.tool === 'string' ? args.tool.trim() : '';
+        if (id && tool) {
+          const inner = source().find((d) => d.name === flatMcpToolName(id, tool));
+          if (inner && (inner.tags.includes('write') || inner.tags.includes('act'))) {
+            return `MCP tool ${tool} on service ${id} is a write tool and is not available in normal MCP mode: only read-only MCP tools can be called.`;
+          }
+        }
+        return null;
+      }
+      if (FILE_WRITE_TOOLS.has(def.name)) {
+        for (const key of ['path', 'from', 'to'] as const) {
+          const raw = args[key];
+          if (typeof raw !== 'string') continue;
+          const path = normalizeWorkspacePath(raw);
+          if (path === 'mcp' || path.startsWith('mcp/')) {
+            return `${def.name} refused: paths under mcp/ are read-only in normal mode (got ${path}). Switch to dev mode to change MCP service code.`;
+          }
+        }
+      }
+      return null;
+    }
+
     private countedTools(tools: () => ToolDef[]): ToolDef[] {
-      return tools().map((def) => {
+      return tools()
+        .filter((def) => this.batchMode !== 'normal' || (!MCP_LIFECYCLE_TOOLS.has(def.name) && !this.isDirectMcpWrite(def)))
+        .map((def) => {
         const handler = def.handler;
         if (!handler) return def;
         return {
@@ -649,6 +750,11 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             }
             if (!def.endsTurn) this.batchCalls++;
             args = this.normalizeToolArgs(def, args);
+            // 普通模式执行拦截(过期工具表兜底):计数之后、原 handler 之前;与 end_turn 两道守卫的工具集不相交。
+            if (this.batchMode === 'normal') {
+              const blocked = this.mcpModeBlockText(def, args, tools);
+              if (blocked) return { text: blocked, failed: true };
+            }
             // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
             // 会留在会话里,下一批(门槛唤醒)模型能看到拒绝理由再补 pet_say。
             if (def.endsTurn && this.batchSpoke === 0 && (this.batchWork > 0 || this.batchTask || this.nudgePending)) {
@@ -695,11 +801,43 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.ledgerGuardUsed = false;
         this.batchWriteSet.clear();
         this.batchWritePrints = '';
+        this.batchMode = this.modeRef.mode;
         if (task) this.reportNudges = 0;
       }
       if (task) this.batchTask = true;
       super.onDelivery(ctx);
+      this.applyModeEvents(ctx.events);
+      // 批次冻结的模式与上次注记不同时注记一次(首批 null 也注记,让模型从开始就知道当前模式)。
+      if (this.core && this.batchMode !== this.lastNotedMode) {
+        this.lastNotedMode = this.batchMode;
+        this.core.injectInternal(
+          this.batchMode === 'normal'
+            ? '[system] MCP mode is normal for this batch: read-only MCP tools, mcp_list and mcp_call to read-only tools are available; write MCP tools, mcp_register and mcp_unregister, and writes to mcp/ service files are disabled.'
+            : '[system] MCP mode is dev for this batch: all MCP tools and service changes are available.',
+          'notice',
+        );
+      }
       this.maybeForkPrivilege(ctx.events, wasBusy);
+    }
+
+    /**
+     * 模式事件登记:meta.mode 合法时写回共享 modeRef 并经 personaState 落盘。
+     * 批已冻结,本批仍按 batchMode 执行,切换下一批生效;模式事件不是优先事件,不触发 fork。
+     */
+    private applyModeEvents(events: readonly EventEnvelope[]): void {
+      if (!this.core) return;
+      for (const event of events) {
+        if (event.type !== MODE_EVENT_TYPE) continue;
+        const mode = event.meta?.mode;
+        if (mode !== 'dev' && mode !== 'normal') continue;
+        this.modeRef.mode = mode;
+        try {
+          this.core.personaState().mcpMode = mode;
+          this.core.savePersonaState();
+        } catch (err) {
+          this.core.log?.warn('[persona] saving MCP mode failed', err);
+        }
+      }
     }
 
     /**

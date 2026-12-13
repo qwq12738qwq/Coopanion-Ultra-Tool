@@ -750,7 +750,8 @@ describe('todo.md 任务账本自动续跑', () => {
     expect(g.resumes()).toHaveLength(1);
     expect(g.resumes()[0]).toContain('finish the report');
     expect(g.resumes()[0]).toContain('First call pet_say');
-    expect(g.injected).toHaveLength(1);
+    // 首批另有 MCP 模式注记一条;续跑链本身仍只注入一条。
+    expect(g.injected.filter((t) => !t.includes('MCP mode is'))).toHaveLength(1);
   });
 
   it('全部目标 blocked 时不续跑', async () => {
@@ -765,7 +766,8 @@ describe('todo.md 任务账本自动续跑', () => {
     g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
     await g.batch(async () => {});
     expect(g.resumes()).toHaveLength(0);
-    expect(g.injected).toHaveLength(0);
+    // 除首批 MCP 模式注记外无注入。
+    expect(g.injected.filter((t) => !t.includes('MCP mode is'))).toHaveLength(0);
   });
 
   it('无进展(只读批×4、账本不变)续跑连击达上限停续,账本变化后恢复', async () => {
@@ -1003,5 +1005,149 @@ describe('特权旁路 fork', () => {
     expect(b.forks).toHaveLength(0);
     expect(b.injected.some((t) => t.includes('side fork'))).toBe(false);
     expect((b.p as unknown as { batchTask: boolean }).batchTask).toBe(true);
+  });
+});
+
+describe('MCP 模式', () => {
+  /** 带假 MCP 工具面与可控共享 modeRef/personaState 存储的 Persona。 */
+  function modePersona(ref: { mode: 'dev' | 'normal' } = { mode: 'dev' }, store: Record<string, unknown> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
+    const called: string[] = [];
+    const tool = (name: string, tags: string[]) => ({
+      name, tags, description: '', parameters: { type: 'object', properties: {} },
+      handler: async () => { called.push(name); return 'ok'; },
+    });
+    const fakeWorld = {
+      id: 'fake',
+      tools: () => [
+        tool('mcp_svc_readthing', ['read']),
+        tool('mcp_svc_writething', ['act']),
+        tool('mcp_list', ['read']),
+        tool('mcp_call', ['act']),
+        tool('mcp_register', ['act']),
+        tool('mcp_unregister', ['act']),
+      ],
+    };
+    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld], mcpModeRef: ref } as never);
+    const injected: string[] = [];
+    let saves = 0;
+    p.attach({
+      sessionInfo: (id: string) => ({ id, running: 0, snapshot: null, estTokens: 0, hardTokens: null, openingTokens: 0 }),
+      injectInternal: (text: string) => { injected.push(text); },
+      injectExternal: () => {},
+      toolsTagged: () => new Set<string>(),
+      requestContextHandoff: () => true,
+      personaState: () => store,
+      savePersonaState: () => { saves++; },
+      log: { warn: () => {}, error: () => {} },
+    } as never);
+    const defs = () => p.declareSessions()[0]!.tools();
+    const call = async (name: string, args: Record<string, unknown> = {}) =>
+      defs().find((t) => t.name === name)!.handler!(args, ctx);
+    const wake = [{ type: 'test.wake', origin: 'internal', text: 'working' }];
+    const batch = async (acts: () => Promise<void>, events: unknown[] = wake) => {
+      p.onDelivery({ events: events as never });
+      await acts();
+      p.onBatchEnd();
+    };
+    const modeEvent = (mode: string) => [{ type: 'desktop-pet.mode', origin: 'external', ts: '2026-12-13T10:00:00+08:00', text: 'mode switch', meta: { mode } }];
+    return { dir, p, ref, store, called, injected, defs, call, batch, wake, modeEvent, saves: () => saves };
+  }
+
+  it('normal 批工具表排除写类 MCP 与生命周期,保留只读 MCP 与宠物文件工具;dev 批全在', async () => {
+    const n = modePersona({ mode: 'normal' });
+    await n.batch(async () => {});
+    const names = n.defs().map((t) => t.name);
+    for (const gone of ['mcp_register', 'mcp_unregister', 'mcp_svc_writething']) expect(names).not.toContain(gone);
+    for (const kept of ['mcp_svc_readthing', 'mcp_list', 'mcp_call', 'write_file', 'read_file']) expect(names).toContain(kept);
+    const d = modePersona({ mode: 'dev' });
+    await d.batch(async () => {});
+    const dnames = d.defs().map((t) => t.name);
+    for (const kept of ['mcp_register', 'mcp_unregister', 'mcp_svc_writething']) expect(dnames).toContain(kept);
+  });
+
+  it('normal 下 mcp_call 内层写工具被拒且本体未执行,内层只读放行', async () => {
+    const m = modePersona({ mode: 'normal' });
+    await m.batch(async () => {
+      const blocked = await m.call('mcp_call', { id: 'svc', tool: 'writeThing', args: {} }) as { text: string; failed?: boolean };
+      expect(blocked.failed).toBe(true);
+      expect(blocked.text).toContain('writeThing');
+      expect(await m.call('mcp_call', { id: 'svc', tool: 'readThing', args: {} })).toBe('ok');
+    });
+    expect(m.called).toEqual(['mcp_call']);
+  });
+
+  it('dev 批捕获的生命周期 handler 在 normal 新批被执行拦截拒收', async () => {
+    const m = modePersona({ mode: 'dev' });
+    let captured!: ToolDef;
+    await m.batch(async () => { captured = m.defs().find((t) => t.name === 'mcp_register')!; });
+    m.ref.mode = 'normal';
+    await m.batch(async () => {
+      const out = await captured.handler!({ id: 'x', name: 'X', files: [] }, ctx) as { text: string; failed?: boolean };
+      expect(out.failed).toBe(true);
+      expect(out.text).toContain('normal');
+    });
+    expect(m.called).not.toContain('mcp_register');
+  });
+
+  it('normal 下 mcp/ 路径的写/编辑/移动被拒,todo.md 放行', async () => {
+    const m = modePersona({ mode: 'normal' });
+    mkdirSync(join(m.dir, 'mcp', 'svc'), { recursive: true });
+    writeFileSync(join(m.dir, 'mcp', 'svc', 'index.mjs'), 'orig');
+    writeFileSync(join(m.dir, 'a.md'), 'a');
+    await m.batch(async () => {
+      const w = await m.call('write_file', { path: 'mcp/new.mjs', content: 'x' }) as { failed?: boolean };
+      expect(w.failed).toBe(true);
+      expect(existsSync(join(m.dir, 'mcp', 'new.mjs'))).toBe(false);
+      const e = await m.call('edit_file', { path: 'mcp/svc/index.mjs', old_string: 'orig', new_string: 'changed' }) as { failed?: boolean };
+      expect(e.failed).toBe(true);
+      expect(readFileSync(join(m.dir, 'mcp', 'svc', 'index.mjs'), 'utf8')).toBe('orig');
+      const mv = await m.call('move_file', { from: 'a.md', to: 'mcp/a.md' }) as { failed?: boolean };
+      expect(mv.failed).toBe(true);
+      expect(existsSync(join(m.dir, 'a.md'))).toBe(true);
+      expect(await m.call('write_file', { path: 'todo.md', content: '# x' })).toBe('[written] todo.md');
+    });
+  });
+
+  it('批中切 ref 不影响本批冻结,下一批生效', async () => {
+    const m = modePersona({ mode: 'dev' });
+    m.p.onDelivery({ events: m.wake as never });
+    const writeDef = m.defs().find((t) => t.name === 'mcp_svc_writething')!;
+    m.ref.mode = 'normal';
+    await writeDef.handler!({}, ctx);
+    expect(m.called).toContain('mcp_svc_writething');
+    m.p.onBatchEnd();
+    await m.batch(async () => {
+      const out = await writeDef.handler!({}, ctx) as { failed?: boolean };
+      expect(out.failed).toBe(true);
+    });
+    expect(m.defs().map((t) => t.name)).not.toContain('mcp_svc_writething');
+  });
+
+  it('模式注记首批一次、切换批一次、未切换不重复', async () => {
+    const m = modePersona({ mode: 'dev' });
+    const notes = () => m.injected.filter((t) => t.includes('MCP mode is'));
+    await m.batch(async () => { await m.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(notes()).toHaveLength(1);
+    expect(notes()[0]).toContain('dev');
+    await m.batch(async () => { await m.call('write_file', { path: 'b.md', content: 'y' }); });
+    expect(notes()).toHaveLength(1);
+    m.ref.mode = 'normal';
+    await m.batch(async () => {});
+    expect(notes()).toHaveLength(2);
+    expect(notes()[1]).toContain('normal');
+    await m.batch(async () => {});
+    expect(notes()).toHaveLength(2);
+  });
+
+  it('模式事件经 onDelivery 落盘 personaState,新 Persona attach 读回', async () => {
+    const store: Record<string, unknown> = {};
+    const m = modePersona({ mode: 'dev' }, store);
+    await m.batch(async () => {}, m.modeEvent('normal'));
+    expect(store.mcpMode).toBe('normal');
+    expect(m.saves()).toBeGreaterThan(0);
+    const ref2: { mode: 'dev' | 'normal' } = { mode: 'dev' };
+    modePersona(ref2, store);
+    expect(ref2.mode).toBe('normal');
   });
 });
