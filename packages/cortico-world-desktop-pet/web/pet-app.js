@@ -1819,7 +1819,7 @@ function trimMcpCalls() {
 }
 function syncMcpPanel() { mcpPanel.hidden = mcpCalls.size === 0; }
 
-/* ---------- 提醒卫星:主气泡的第二个实例,只是错落在主气泡左下/右下 ---------- */
+/* ---------- 提醒卫星:主气泡的第二个实例,与主气泡同排并列在宠物上左/上右 ---------- */
 /** 同时存在的卫星上限;满时最老的一颗按主气泡淡出方式让位。 */
 const SAT_MAX = 2;
 const satellitesBox = $('#satellites');
@@ -1827,8 +1827,8 @@ const satellitesBox = $('#satellites');
 const satellites = [];
 /** 备用气泡元素(至多 SAT_MAX 个)。 */
 const satellitePool = [];
-/** 主气泡最近一次实际矩形(bubbleRect);主气泡出现过之后卫星以它为锚。 */
-let mainBubbleRect = null;
+/** 主气泡最近一次的宽高(仅尺寸;位置从不沿用跨时刻坐标,每帧由新鲜头部几何现算)。 */
+let mainBubbleSize = null;
 
 function onSatellite(m) {
   if (m.phase === 'speech' && Array.isArray(m.beats)) showSatelliteSpeech(m.beats);
@@ -1936,19 +1936,25 @@ function stepSatellites(dt) {
   placeSatellites();
 }
 
-/** 主气泡的实际矩形:正在显示时现取(bubbleRect),收起后沿用最近一次;从未出现时按 place() 的算法以状态气泡的宽推得。 */
+/**
+ * 主气泡的矩形:显示中现取实际值(bubbleRect,同帧同锚,顺带记下宽高);隐藏时按 place() 同款公式由当下
+ * 头部锚点推出虚拟矩形——宽度用记下的主泡宽,没有时按状态气泡的最大宽,位置不取任何跨时刻坐标。
+ */
 function mainRectOf() {
-  if (!bubble.hidden) { mainBubbleRect = bubbleRect(); return mainBubbleRect; }
-  if (mainBubbleRect) return mainBubbleRect;
+  if (!bubble.hidden) {
+    const r = bubbleRect();
+    mainBubbleSize = { w: r.width, h: r.height };
+    return r;
+  }
   const a = at()?.bubble;
   if (!a) return null;
-  const bw = Math.min(220 * prefs.bubbleSize, innerWidth - 20);
-  const left = clamp(a.x - bw / 2 + (at()?.facing ?? 1) * 26, 10, Math.max(10, innerWidth - bw - 10));
+  const bw = mainBubbleSize?.w ?? Math.min(220 * prefs.bubbleSize, innerWidth - 20);
+  const left = clamp(a.x - bw / 2 + (at()?.facing ?? 1) * 26, 10, Math.max(10, innerWidth - bw - 10 - sideRoom(bubble)));
   const bottom = a.y - 18 * prefs.bubbleSize;
-  return { left, right: left + bw, bottom, top: bottom };
+  return { left, right: left + bw, bottom, top: bottom - (mainBubbleSize?.h ?? 0) };
 }
 
-/** 每帧按主气泡矩形重排:纵向从主气泡底边错开一个台阶(尾巴高 + 间隙),同侧按创建顺序以实际高度向下堆叠;无锚可依时藏起。 */
+/** 每帧重排:与主气泡同排并列(顶边对齐),同侧第二颗才向下堆叠(实际高度 + 台阶);无锚可依时藏起。 */
 function placeSatellites() {
   const r = mainRectOf();
   const stacked = { left: 0, right: 0 };
@@ -1959,7 +1965,8 @@ function placeSatellites() {
     el.style.visibility = '';
     const bw = el.offsetWidth, bh = el.offsetHeight;
     const step = 11 * prefs.bubbleSize + CONTROL_GAP;
-    const top = clamp(r.bottom + step + stacked[sat.side], 8, Math.max(8, innerHeight - bh - 8));
+    const baseTop = r.top < r.bottom ? r.top : r.bottom - bh;
+    const top = clamp(baseTop + stacked[sat.side], 8, Math.max(8, innerHeight - bh - 8));
     stacked[sat.side] += bh + step;
     const left = clamp(sat.side === 'right' ? r.right + CONTROL_GAP : r.left - bw - CONTROL_GAP, 10, Math.max(10, innerWidth - bw - 10));
     el.style.left = f(left) + 'px';
