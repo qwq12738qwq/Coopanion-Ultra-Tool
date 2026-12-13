@@ -5,6 +5,8 @@
  * to be written out, so the bubble does not say something the call turns out not to do. A detail (a file name, a
  * pattern) is cut to 20 characters as seen for Chinese, Japanese and Korean, twice that for other languages.
  */
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { capFor, charCount, cutChars, numberArg, stringArg, waitSeconds, type DescribeTool, type PetStatus, type ToolArgs } from 'cortico-world-desktop-pet';
 import { coreText, type CoreText } from './i18n/index.ts';
 import type { Language } from 'cortico/core/language.ts';
@@ -14,6 +16,15 @@ const DETAIL_MAX = 20;
 
 const leaf = (path: string | undefined) => path?.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
 
+/** Whether `path` under `root` is a directory; any stat failure counts as a file. Classification only: no content is read. */
+function isDirectoryAt(root: string, path: string): boolean {
+  try {
+    return statSync(join(root, path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Which click, once the arguments say so; a plain click only once they are complete. */
 function clickText(s: CoreText['status'], args: ToolArgs, done: boolean): string | null {
   if (stringArg(args, 'button') === 'right') return s.rightClick;
@@ -21,8 +32,12 @@ function clickText(s: CoreText['status'], args: ToolArgs, done: boolean): string
   return done ? s.click : null;
 }
 
-/** The status bubble's words for a tool call, in `language()` at the time of the call. */
-export function petToolDescriber(language: () => Language): DescribeTool {
+/**
+ * The status bubble's words for a tool call, in `language()` at the time of the call.
+ * `memoryDir` (a path or a getter for the live workspace root) lets `read_file` tell a directory
+ * read (listed like `list_files`) from a file read; unset falls back to the trailing-separator rule alone.
+ */
+export function petToolDescriber(language: () => Language, memoryDir?: string | (() => string | undefined)): DescribeTool {
   return (name, args, done) => {
     const app = language();
     const s = coreText(app).status;
@@ -30,7 +45,15 @@ export function petToolDescriber(language: () => Language): DescribeTool {
     const shorten = (text: string) => (charCount(text) > max ? cutChars(text, max) + '…' : text);
     const show = (kind: PetStatus['kind'], text: string, detail?: string): PetStatus => ({ kind, text, ...(detail ? { detail: shorten(detail) } : {}) });
     switch (name) {
-      case 'read_file': return show('read', s.read, leaf(stringArg(args, 'path')));
+      case 'read_file': {
+        const path = stringArg(args, 'path');
+        // 流式未关闭(path 未知)维持现状:read 且无 detail。
+        if (path === undefined) return show('read', s.read);
+        const name = leaf(path);
+        const root = typeof memoryDir === 'function' ? memoryDir() : memoryDir;
+        const isDir = /[\\/]$/.test(path) || (root !== undefined && root !== '' && isDirectoryAt(root, path));
+        return isDir ? show('browse', s.browse, name ? `${name}/` : undefined) : show('read', s.read, name);
+      }
       case 'list_files': {
         const dir = leaf(stringArg(args, 'dir'));
         return show('browse', s.browse, dir ? `${dir}/` : done ? s.memory : undefined);

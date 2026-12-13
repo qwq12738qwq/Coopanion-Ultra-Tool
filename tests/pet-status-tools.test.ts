@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { waitSeconds } from 'cortico-world-desktop-pet';
 import { petToolDescriber } from '../core/pet-status.ts';
 import zh from '../core/i18n/zh.ts';
@@ -83,5 +86,40 @@ describe('the status bubble for each tool', () => {
       const raw = JSON.stringify({ [key]: 'secret-password', path: 'private', at: '18:30' });
       for (let i = 0; i <= raw.length; i++) expect(JSON.stringify(describePetTool(name, raw.slice(0, i), i === raw.length))).not.toMatch(/secret|password|private/);
     }
+  });
+});
+
+describe('read_file 的目录分流', () => {
+  /** 真目录 notes/、真文件 notes/today.md 与无扩展名真文件 README 的临时工作区。 */
+  function workspace() {
+    const dir = mkdtempSync(join(tmpdir(), 'coo-pet-status-'));
+    mkdirSync(join(dir, 'notes'), { recursive: true });
+    writeFileSync(join(dir, 'notes', 'today.md'), 'today');
+    writeFileSync(join(dir, 'README'), 'readme');
+    return dir;
+  }
+
+  it('memoryDir 可用时按实际类型分流:目录 browse(含无斜杠与尾斜杠),文件与无扩展名真文件 read', () => {
+    const dir = workspace();
+    const describe = petToolDescriber(() => 'zh', dir);
+    expect(describe('read_file', { path: 'notes' }, true)).toEqual({ kind: 'browse', text: T.browse, detail: 'notes/' });
+    expect(describe('read_file', { path: 'notes/' }, true)).toEqual({ kind: 'browse', text: T.browse, detail: 'notes/' });
+    expect(describe('read_file', { path: 'notes\\' }, true)).toEqual({ kind: 'browse', text: T.browse, detail: 'notes/' });
+    expect(describe('read_file', { path: 'notes/today.md' }, true)).toEqual({ kind: 'read', text: T.read, detail: 'today.md' });
+    expect(describe('read_file', { path: 'README' }, true)).toEqual({ kind: 'read', text: T.read, detail: 'README' });
+    expect(describe('read_file', { path: 'nope/missing' }, true)).toEqual({ kind: 'read', text: T.read, detail: 'missing' });
+    expect(describe('read_file', {}, true)).toEqual({ kind: 'read', text: T.read });
+  });
+
+  it('memoryDir 可传 getter 形态', () => {
+    const dir = workspace();
+    const describe = petToolDescriber(() => 'zh', () => dir);
+    expect(describe('read_file', { path: 'notes' }, true)).toEqual({ kind: 'browse', text: T.browse, detail: 'notes/' });
+  });
+
+  it('memoryDir 未设时回落启发式:尾斜杠 browse、普通形态 read、流式未关闭维持现状', () => {
+    expect(describePetTool('read_file', { path: 'notes/' }, true)).toEqual({ kind: 'browse', text: T.browse, detail: 'notes/' });
+    expect(describePetTool('read_file', { path: 'notes' }, true)).toEqual({ kind: 'read', text: T.read, detail: 'notes' });
+    expect(describePetTool('read_file', '{"pa', false)).toEqual({ kind: 'read', text: T.read });
   });
 });

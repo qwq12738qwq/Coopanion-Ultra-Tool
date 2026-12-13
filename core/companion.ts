@@ -459,7 +459,7 @@ export async function main(): Promise<void> {
     // the workspace `paths.memory` names, resolved by loadDeployment; the MCP services live inside it, where Coo's file tools reach them
     workspaceDir: () => workspace,
     packRoots: () => packRoots,
-    describeTool: petToolDescriber(language),
+    describeTool: petToolDescriber(language, () => workspace),
     // the menu's header lends pause/resume, settings and quit; its dress tile opens the settings window's dress page, the 「我的 World」 hover button its World list, the typing bubble's expand button its chat page
     controls: {
       isPaused: () => bus?.isPaused() ?? false,
