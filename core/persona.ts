@@ -686,6 +686,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
 
     override onDelivery(ctx: { events: EventEnvelope[] }): void {
       const task = ctx.events.some((e) => e.type === 'desktop-pet.message');
+      const wasBusy = this.batchOpen;
       if (!this.batchOpen) {
         this.batchOpen = true;
         this.batchWork = 0;
@@ -698,7 +699,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       }
       if (task) this.batchTask = true;
       super.onDelivery(ctx);
-      this.maybeForkPrivilege(ctx.events);
+      this.maybeForkPrivilege(ctx.events, wasBusy);
     }
 
     /**
@@ -706,10 +707,11 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 起短命 notice fork 并行处理(只发言+只读),处理完销毁。并发策略由 Persona 决定,当前取单飞:
      * 在途期间新优先事件不再叉。整段失败只 warn 跳过,绝不影响主批;fork 的发言不计入主批计数。
      * 启动的 messages 为快照副本加尾部范围指令,不改动快照原数组;fork 落定仍未发言时注入接管
-     * 注记并置 nudgePending,由主会话接手该优先事件。
+     * 注记并置 nudgePending,由主会话接手该优先事件。fork 的存在理由是主批正忙、优先事件进不去:
+     * 本次投递开新批(wasBusy 为假)时主会话空闲、事件直接由主批处理,fork 只会重复发言,故不叉。
      */
-    private maybeForkPrivilege(events: readonly EventEnvelope[]): void {
-      if (this.noticeForkInFlight) return;
+    private maybeForkPrivilege(events: readonly EventEnvelope[], wasBusy: boolean): void {
+      if (!wasBusy || this.noticeForkInFlight) return;
       const hit = events.some((e) => PRIVILEGE_EVENT_TYPES.includes(e.type)
         || (e.type === PRIVILEGE_MESSAGE_TYPE && e.meta?.priority === true));
       if (!hit || !this.core) return;

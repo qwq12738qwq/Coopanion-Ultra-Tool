@@ -886,8 +886,10 @@ describe('特权旁路 fork', () => {
     const alarmEvent = { type: 'coopanion.alarm', origin: 'internal', text: '[alarm] due' };
     const flushFork = async () => { release?.(); release = null; await new Promise((r) => setTimeout(r, 0)); };
     const failFork = async () => { rejectFork?.(new Error('endpoint 400')); rejectFork = null; await new Promise((r) => setTimeout(r, 0)); };
+    /** 以一条普通内部事件打开批次模拟主会话忙时(优先事件须在此之后投递才叉)。 */
+    const goBusy = () => deliver([{ type: 'test.wake', origin: 'internal', text: 'working' }]);
     return {
-      dir, p, injected, forks, roles, deliver, alarmEvent, flushFork, failFork, snapshot,
+      dir, p, injected, forks, roles, deliver, goBusy, alarmEvent, flushFork, failFork, snapshot,
       setSnapshot: (value: unknown) => { currentSnapshot = value; },
     };
   }
@@ -907,7 +909,7 @@ describe('特权旁路 fork', () => {
 
   it('提醒事件 → 起 notice fork(快照副本尾加范围指令、过滤工具)并注入旁路注记', () => {
     const f = forkPersona();
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     expect(f.forks).toHaveLength(1);
     expect(f.forks[0]!.id).toBe('notice');
     const snap = f.snapshot as unknown[];
@@ -936,11 +938,11 @@ describe('特权旁路 fork', () => {
 
   it('fork 在途时优先事件不重复叉,结束后可再叉', async () => {
     const f = forkPersona();
-    f.deliver([f.alarmEvent]);
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     expect(f.forks).toHaveLength(1);
     await f.flushFork();
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     expect(f.forks).toHaveLength(2);
   });
 
@@ -954,7 +956,7 @@ describe('特权旁路 fork', () => {
 
   it('fork 内 speak 执行后 stopWhen 为 true 且 ctx.role 为 notice,主批计数不受污染', async () => {
     const f = forkPersona();
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     const opts = f.forks[0]!;
     expect(opts.stopWhen?.()).toBe(false);
     const say = opts.tools.find((t) => t.name === 'fake_say')!;
@@ -966,7 +968,7 @@ describe('特权旁路 fork', () => {
 
   it('fork Promise reject → 接管注记注入且待汇报标志生效', async () => {
     const f = forkPersona();
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(false);
     await f.failFork();
     expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(true);
@@ -975,7 +977,7 @@ describe('特权旁路 fork', () => {
 
   it('fork resolve 但未发言 → 同样接管', async () => {
     const f = forkPersona();
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     await f.flushFork();
     expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(true);
     expect((f.p as unknown as { nudgePending: boolean }).nudgePending).toBe(true);
@@ -983,10 +985,23 @@ describe('特权旁路 fork', () => {
 
   it('fork 已发言后落定 → 无接管注记', async () => {
     const f = forkPersona();
-    f.deliver([f.alarmEvent]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
     const say = f.forks[0]!.tools.find((t) => t.name === 'fake_say')!;
     await say.handler({}, { role: 'notice' } as never);
     await f.flushFork();
     expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(false);
+  });
+
+  it('主会话空闲时优先事件不叉,由主批处理(task 判定不受影响)', () => {
+    const a = forkPersona();
+    a.deliver([a.alarmEvent]);
+    expect(a.forks).toHaveLength(0);
+    expect(a.injected.some((t) => t.includes('side fork'))).toBe(false);
+    expect((a.p as unknown as { batchOpen: boolean }).batchOpen).toBe(true);
+    const b = forkPersona();
+    b.deliver([{ type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:02:00+08:00', meta: { priority: true }, text: 'urgent' }]);
+    expect(b.forks).toHaveLength(0);
+    expect(b.injected.some((t) => t.includes('side fork'))).toBe(false);
+    expect((b.p as unknown as { batchTask: boolean }).batchTask).toBe(true);
   });
 });
