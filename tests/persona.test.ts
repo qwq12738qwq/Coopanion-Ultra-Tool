@@ -869,6 +869,7 @@ describe('特权旁路 fork', () => {
     const snapshot = [{ stub: 'main-snapshot' }] as never;
     let currentSnapshot: unknown = snapshot;
     let release: (() => void) | null = null;
+    let rejectFork: ((err: unknown) => void) | null = null;
     p.attach({
       sessionInfo: (id: string) => ({ id, running: 0, snapshot: currentSnapshot, estTokens: 0, hardTokens: null, openingTokens: 0 }),
       injectInternal: (text: string) => { injected.push(text); },
@@ -877,15 +878,16 @@ describe('特权旁路 fork', () => {
       requestContextHandoff: () => true,
       spawnFork: (opts: ForkCall) => {
         forks.push(opts);
-        return new Promise<string>((resolve) => { release = () => resolve(''); });
+        return new Promise<string>((resolve, reject) => { release = () => resolve(''); rejectFork = (err) => reject(err); });
       },
       log: { warn: () => {}, error: () => {} },
     } as never);
     const deliver = (events: unknown[]) => p.onDelivery({ events: events as never });
     const alarmEvent = { type: 'coopanion.alarm', origin: 'internal', text: '[alarm] due' };
     const flushFork = async () => { release?.(); release = null; await new Promise((r) => setTimeout(r, 0)); };
+    const failFork = async () => { rejectFork?.(new Error('endpoint 400')); rejectFork = null; await new Promise((r) => setTimeout(r, 0)); };
     return {
-      dir, p, injected, forks, roles, deliver, alarmEvent, flushFork, snapshot,
+      dir, p, injected, forks, roles, deliver, alarmEvent, flushFork, failFork, snapshot,
       setSnapshot: (value: unknown) => { currentSnapshot = value; },
     };
   }
@@ -903,12 +905,20 @@ describe('特权旁路 fork', () => {
     for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read']) expect(names).not.toContain(name);
   });
 
-  it('提醒事件 → 起 notice fork(快照直传、过滤工具)并注入旁路注记', () => {
+  it('提醒事件 → 起 notice fork(快照副本尾加范围指令、过滤工具)并注入旁路注记', () => {
     const f = forkPersona();
     f.deliver([f.alarmEvent]);
     expect(f.forks).toHaveLength(1);
     expect(f.forks[0]!.id).toBe('notice');
-    expect(f.forks[0]!.messages).toBe(f.snapshot);
+    const snap = f.snapshot as unknown[];
+    const messages = f.forks[0]!.messages as Array<{ version?: number; item: { type?: string; role?: string; content?: Array<{ type?: string; text?: string }> } }>;
+    expect(messages).toHaveLength(snap.length + 1);
+    snap.forEach((rec, i) => expect(messages[i]).toBe(rec));
+    const last = messages[messages.length - 1]!;
+    expect(last.version).toBe(2);
+    expect(last.item.role).toBe('user');
+    expect(last.item.content?.[0]?.type).toBe('input_text');
+    expect(last.item.content?.[0]?.text).toContain('side channel');
     const names = f.forks[0]!.tools.map((t) => t.name);
     expect(names).toContain('fake_say');
     expect(names).not.toContain('write_file');
@@ -952,5 +962,31 @@ describe('特权旁路 fork', () => {
     expect(f.roles).toEqual(['notice']);
     expect(opts.stopWhen?.()).toBe(true);
     expect((f.p as unknown as { batchSpoke: number }).batchSpoke).toBe(0);
+  });
+
+  it('fork Promise reject → 接管注记注入且待汇报标志生效', async () => {
+    const f = forkPersona();
+    f.deliver([f.alarmEvent]);
+    expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(false);
+    await f.failFork();
+    expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(true);
+    expect((f.p as unknown as { nudgePending: boolean }).nudgePending).toBe(true);
+  });
+
+  it('fork resolve 但未发言 → 同样接管', async () => {
+    const f = forkPersona();
+    f.deliver([f.alarmEvent]);
+    await f.flushFork();
+    expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(true);
+    expect((f.p as unknown as { nudgePending: boolean }).nudgePending).toBe(true);
+  });
+
+  it('fork 已发言后落定 → 无接管注记', async () => {
+    const f = forkPersona();
+    f.deliver([f.alarmEvent]);
+    const say = f.forks[0]!.tools.find((t) => t.name === 'fake_say')!;
+    await say.handler({}, { role: 'notice' } as never);
+    await f.flushFork();
+    expect(f.injected.some((t) => t.includes('did not deliver'))).toBe(false);
   });
 });

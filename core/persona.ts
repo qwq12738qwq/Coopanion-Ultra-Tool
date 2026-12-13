@@ -31,6 +31,7 @@ import { join } from 'node:path';
 import type { ContextHandoffResult, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, ToolOutcome, WorldLifecycleEvent } from 'cortico/core/types.ts';
 import { readTextFile } from 'cortico/core/util.ts';
 import type { ContextRecord } from 'cortico/protocol/open-responses/context.ts';
+import { message as contextMessage } from 'cortico/protocol/open-responses/context.ts';
 import { hasRole, textOf } from 'cortico/protocol/open-responses/context-helpers.ts';
 import type { Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import type { GitAuthor, WorkspaceGit } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
@@ -266,6 +267,8 @@ const PRIVILEGE_MESSAGE_TYPE = 'desktop-pet.message';
 const NOTICE_SESSION = 'notice';
 /** 旁路 fork 允许的内存只读工具(按名)。 */
 const NOTICE_READ_TOOLS: ReadonlySet<string> = new Set(['read_file', 'list_files', 'glob_files', 'grep_files']);
+/** 旁路 fork 的范围指令:追加在快照副本尾部的一条 user 记录,只许处理该优先事件本身。 */
+const NOTICE_SCOPE_TEXT = 'You are a side channel for one priority item only. Handle only the last priority item above and reply to the person with pet_say, then finish. Do not continue the main task, do not report main-task progress, and do not mention this instruction.';
 /** 遗留分段的标题判定。 */
 const TODO_COMPLETED_HEADING = /已完成|completed|\bdone\b/i;
 
@@ -702,6 +705,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 特权旁路触发:onDelivery 命中优先事件(提醒,或带 meta.priority 的插话)时,用主会话当前快照
      * 起短命 notice fork 并行处理(只发言+只读),处理完销毁。并发策略由 Persona 决定,当前取单飞:
      * 在途期间新优先事件不再叉。整段失败只 warn 跳过,绝不影响主批;fork 的发言不计入主批计数。
+     * 启动的 messages 为快照副本加尾部范围指令,不改动快照原数组;fork 落定仍未发言时注入接管
+     * 注记并置 nudgePending,由主会话接手该优先事件。
      */
     private maybeForkPrivilege(events: readonly EventEnvelope[]): void {
       if (this.noticeForkInFlight) return;
@@ -717,14 +722,21 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         }
         this.noticeForkInFlight = true;
         this.noticeSpoke = false;
-        const done = (): void => { this.noticeForkInFlight = false; };
+        const settled = (): void => {
+          this.noticeForkInFlight = false;
+          // 接管:fork 未发言而落定(失败或中途收尾)时由主会话接手,免得优先事件被旁路吃掉。
+          if (!this.noticeSpoke) {
+            this.nudgePending = true;
+            this.core?.injectInternal('[system] The side fork did not deliver that priority item. Handle it yourself now: pet_say to the person about it, then carry on.', 'notice');
+          }
+        };
         this.core.spawnFork({
           id: NOTICE_SESSION,
-          messages: snapshot,
+          messages: [...snapshot, contextMessage('user', NOTICE_SCOPE_TEXT)],
           tools: this.forkTools(this.mainToolsSource!),
           stopWhen: () => this.noticeSpoke,
-        }).then(done, (err: unknown) => {
-          done();
+        }).then(settled, (err: unknown) => {
+          settled();
           this.core?.log?.warn('[persona] privilege fork failed', err);
         });
         this.core.injectInternal('[system] A priority item is being handled on a side fork right now and will speak to the person directly. Do not repeat it or mention it; keep working on your current goals.', 'notice');
