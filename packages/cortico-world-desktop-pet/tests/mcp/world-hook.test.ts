@@ -313,4 +313,24 @@ describe('MCP 模式（世界 handler）', () => {
     expect(host.events).toHaveLength(1);
     expect(host.pushOpts[0]).toEqual({ trigger: 'piggyback' });
   });
+
+  it('主线忙态(model/tools)拒 mode 帧:ref 不变、无 push;phase 回 idle 后恢复', async () => {
+    const ref: { mode: 'dev' | 'normal' } = { mode: 'dev' };
+    const world = makeWorld({ mcpModeRef: ref });
+    const host = new FakeHost();
+    await world.start(host);
+    const frame = () => (world as unknown as { onPage(m: Record<string, unknown>): void }).onPage({ t: 'mode', mode: 'normal' });
+    const phase = (state: 'idle' | 'model' | 'tools') => ({ state, running: [], enteredAt: new Date().toISOString() });
+    world.onRunPhase(phase('model'));
+    frame();
+    world.onRunPhase(phase('tools'));
+    frame();
+    expect(ref.mode).toBe('dev');
+    expect(host.events).toHaveLength(0);
+    world.onRunPhase(phase('idle'));
+    frame();
+    expect(ref.mode).toBe('normal');
+    expect(host.events).toHaveLength(1);
+    expect(host.pushOpts[0]).toEqual({ trigger: 'piggyback' });
+  });
 });

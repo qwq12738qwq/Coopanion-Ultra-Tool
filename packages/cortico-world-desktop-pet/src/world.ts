@@ -1491,17 +1491,19 @@ export class DesktopPetWorld implements World {
 
   /**
    * The pet window's MCP mode switch (`{t:'mode', mode}`): the button's own disable state is the
-   * first gate; here it is a backstop — only a conversation genuinely in progress on the page
-   * (an ask pending, or listening open) refuses the switch; a held composer draft does not, since
-   * it can sit unconnected for a long time and would silently swallow every switch. The event
-   * rides piggyback: a mode is configuration, not conversation, so it must never wake a batch by
-   * itself. The Persona persists the mode when the event rides in with the next batch, so quitting
-   * the app before any batch runs loses this switch (it falls back to the last persisted mode).
+   * first gate; here it is a backstop — the switch is refused silently (no ref write, no broadcast,
+   * no push) while a conversation is in progress on the page (an ask pending, or listening open)
+   * or while the main loop is busy (phase not idle; no phase reported yet counts as idle). A held
+   * composer draft does not refuse, since it can sit unconnected for a long time and would silently
+   * swallow every switch. The event rides piggyback: a mode is configuration, not conversation, so
+   * it must never wake a batch by itself. The Persona persists the mode when the event rides in
+   * with the next batch, so quitting the app before any batch runs loses this switch (it falls
+   * back to the last persisted mode).
    */
   private onModeFrame(msg: PageMessage): void {
     const mode = msg.mode;
     if (mode !== 'dev' && mode !== 'normal') return;
-    if (this.ask || this.listenOpen) return;
+    if (this.ask || this.listenOpen || (this.phase && this.phase.state !== 'idle')) return;
     if (this.opts.mcpModeRef) this.opts.mcpModeRef.mode = mode;
     this.chat.broadcast({ t: 'mode', mode });
     void this.push('desktop-pet.mode', 'desktop-pet.mode', `[system] MCP mode is now ${mode}.`, 'piggyback', { meta: { mode } });
