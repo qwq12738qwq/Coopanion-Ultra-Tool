@@ -2164,9 +2164,9 @@ function toggleVoice() {
 
 /** 上次绘制时模式钮的禁用态;与当前值不同即已在 tick() 里重绘,不必等下一次 hover 或 prefs 帧。 */
 let modeBlockedDrawn = null;
-/** 交互对话进行中禁止切换 MCP 模式(世界侧同样拒绝):ask 挂起、聆听中或输入框开着时为真。 */
+/** 主线忙碌(status.wanted 非空:think/thinking/工具状态在途,批结束时为空;在播的告别行不算)或交互对话进行中时禁止切换 MCP 模式(世界侧同样拒绝)。 */
 function modeSwitchBlocked() {
-  return !!listen.phase || item?.kind === 'input' || (item?.kind === 'ask' && !item.answered);
+  return !!status.wanted || !!listen.phase || item?.kind === 'input' || (item?.kind === 'ask' && !item.answered);
 }
 
 function toggleMcpMode() {
