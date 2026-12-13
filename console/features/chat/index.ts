@@ -118,8 +118,24 @@ async function mount(ctx: PageContext): Promise<void> {
   trace.type = 'button';
   trace.title = S.traceHint;
   trace.addEventListener('click', () => { requestMode('advanced'); ctx.router.navigate(['live']); }, { signal: ctx.signal });
+  // MCP mode switch: dev is checked; optimistic on click, confirmed by the World's init/mode frames
+  let mcpModeNow: 'dev' | 'normal' = 'dev';
+  const modeSwitch = ui.checkbox(S.mcpDev, {
+    checked: true,
+    onChange: (on) => {
+      mcpModeNow = on ? 'dev' : 'normal';
+      stream.send(JSON.stringify({ t: 'mode', mode: mcpModeNow }));
+      syncModeSwitch();
+    },
+  });
+  function syncModeSwitch(): void {
+    modeSwitch.setChecked(mcpModeNow === 'dev');
+    const label = modeSwitch.el.querySelector('span');
+    if (label) label.textContent = mcpModeNow === 'dev' ? S.mcpDev : S.mcpNormal;
+    modeSwitch.input.disabled = (phase !== null && phase.state !== 'idle') || openAsk !== null;
+  }
   const note = ui.h('div', 'chat-note-line');
-  note.append(phaseEl, trace);
+  note.append(phaseEl, modeSwitch.el, trace);
   const top = intro(ui, S.title, { desc: note });
 
   const scroll = ui.h('div', 'chat-scroll');
@@ -160,6 +176,7 @@ async function mount(ctx: PageContext): Promise<void> {
     phaseEl.dataset.state = state;
     phaseText.textContent = text;
     ring.paint(showRing ? gauge : null, showRing && p?.state === 'handoff');
+    syncModeSwitch();
   };
 
   // ---- context ring: one request at a time; a read asked for meanwhile runs after it
@@ -406,6 +423,7 @@ async function mount(ctx: PageContext): Promise<void> {
             items.clear(); pending.clear();
             bot = typeof f.bot === 'string' && f.bot ? f.bot : bot;
             paused = f.paused === true;
+            if (f.mcpMode === 'dev' || f.mcpMode === 'normal') mcpModeNow = f.mcpMode;
             phase = (f.phase as RunPhase | null) ?? null;
             live = (f.activity as typeof live) ?? null;
             more = f.more === true;
@@ -490,6 +508,7 @@ async function mount(ctx: PageContext): Promise<void> {
             return;
           }
           case 'ask': openAsk = typeof f.askId === 'string' ? f.askId : null; render(); return;
+          case 'mode': if (f.mode === 'dev' || f.mode === 'normal') { mcpModeNow = f.mode; syncModeSwitch(); } return;
           case 'phase': phase = f.phase as RunPhase; refresh(); readContext(); return;
           case 'activity': live = Array.isArray(f.steps) ? { steps: f.steps as string[], startedAt: f.startedAt as number } : null; render(); return;
           case 'paused': paused = f.paused === true; refresh(); return;

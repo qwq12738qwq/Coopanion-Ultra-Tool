@@ -991,6 +991,7 @@ export class DesktopPetWorld implements World {
    * - `now { cursor }`: a pending message delivered at once, stopping what the bot is doing (`interrupt`)
    * - `withdraw { cursor }`: a pending message taken back; answered with `withdrawn { cursor }` to every page, or `notice` when it was already delivered
    * - `answer { askId, index | text }`: the open `pet_ask` answered on the page
+   * - `mode { mode }`: the MCP mode switch, forwarded to the pet window's mode handling
    *
    * `init` and `ask` frames carry the id of the question that can still be answered (`askId`, null
    * when none). `init` and `older` carry `refs`: the `withdrawn`, `delivered` and `transcript` records in that
@@ -1007,6 +1008,7 @@ export class DesktopPetWorld implements World {
           t: 'init', ...page, pending: [...this.pendingChat], askId: this.ask?.id ?? null, phase: this.phase,
           activity: this.activity.steps.length ? { steps: this.activity.steps, startedAt: this.activity.startedAt } : null,
           paused: this.opts.controls?.isPaused?.() ?? false, user: this.userName, bot: this.botName(),
+          mcpMode: this.opts.mcpModeRef?.mode ?? 'dev',
           imagesSeen: host?.modelFacts.accepts('image/jpeg') ?? false,
           textMax: CHAT_TEXT_MAX, answerMax: ANSWER_TEXT_MAX,
         });
@@ -1050,6 +1052,7 @@ export class DesktopPetWorld implements World {
         this.server.sendPet({ t: 'said-withdrawn', cursor });
         return;
       }
+      case 'mode': this.onModeFrame({ t: 'mode', mode: msg.mode }); return;
       case 'answer': return this.onAnswer(msg, 'chat');
     }
   }
@@ -1497,6 +1500,7 @@ export class DesktopPetWorld implements World {
     if (mode !== 'dev' && mode !== 'normal') return;
     if (this.ask || this.listenOpen || this.draft !== null) return;
     if (this.opts.mcpModeRef) this.opts.mcpModeRef.mode = mode;
+    this.chat.broadcast({ t: 'mode', mode });
     void this.push('desktop-pet.mode', 'desktop-pet.mode', `[system] MCP mode is now ${mode}.`, 'flush', { meta: { mode } });
   }
 
