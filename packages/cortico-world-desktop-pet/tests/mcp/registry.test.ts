@@ -35,7 +35,7 @@ function record(patch: Partial<McpServiceRecord> = {}): McpServiceRecord {
   };
 }
 
-function makeRegistry(dir: string, opts: { taken?: string[]; secret?: (name: string) => string; restartDelays?: readonly number[]; modeRef?: { mode: 'dev' | 'normal' } } = {}) {
+function makeRegistry(dir: string, opts: { taken?: string[]; secret?: (name: string) => string; restartDelays?: readonly number[] } = {}) {
   const taken = new Set(opts.taken ?? []);
   const registry = new McpRegistry({
     dir,
@@ -43,7 +43,6 @@ function makeRegistry(dir: string, opts: { taken?: string[]; secret?: (name: str
     toolNameTaken: (name) => taken.has(name),
     ...(opts.secret ? { secret: opts.secret } : {}),
     ...(opts.restartDelays ? { restartDelays: opts.restartDelays } : {}),
-    ...(opts.modeRef ? { modeRef: opts.modeRef } : {}),
   });
   registries.push(registry);
   return registry;
@@ -415,28 +414,24 @@ describe('注册表：安装与启停', () => {
   });
 });
 
-describe('注册表：MCP 模式拦截', () => {
+describe('注册表：调用全放行（模式边界不在本出口）', () => {
   const ctx = { role: 'main', signal: undefined } as never;
 
-  it('normal 下 act 内层工具不执行(失败回执为模式拦截),只读照常', async () => {
+  it('未标注只读的 act 内层工具照常执行到服务', async () => {
     const dir = mcpDir();
     writeRecords(dir, [record()]);
-    const registry = makeRegistry(dir, { modeRef: { mode: 'normal' } });
-    await registry.start();
-    const blocked = await registry.call('fixture', 'fail', {}, ctx);
-    expect(blocked.failed).toBe(true);
-    expect(blocked.text).toContain('normal mode');
-    expect(blocked.text).not.toBe('the tool refused');
-    const ok = await registry.call('fixture', 'echo', { text: 'hi' }, ctx);
-    expect(ok).toEqual({ text: '{"text":"hi"}' });
-  });
-
-  it('dev 下 act 内层工具照常执行', async () => {
-    const dir = mcpDir();
-    writeRecords(dir, [record()]);
-    const registry = makeRegistry(dir, { modeRef: { mode: 'dev' } });
+    const registry = makeRegistry(dir);
     await registry.start();
     const outcome = await registry.call('fixture', 'fail', {}, ctx);
     expect(outcome).toEqual({ text: 'the tool refused', failed: true });
+  });
+
+  it('只读内层工具照常执行', async () => {
+    const dir = mcpDir();
+    writeRecords(dir, [record()]);
+    const registry = makeRegistry(dir);
+    await registry.start();
+    const ok = await registry.call('fixture', 'echo', { text: 'hi' }, ctx);
+    expect(ok).toEqual({ text: '{"text":"hi"}' });
   });
 });

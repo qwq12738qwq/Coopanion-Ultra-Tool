@@ -26,7 +26,6 @@
  * passed in: the app loads it from the staged Cortico (`companion.ts`), the tests from vendor/cortico.
  */
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ContextHandoffResult, CoreApi, EventEnvelope, SessionDecl, SessionOpeningReason, ToolCallContext, ToolDef, ToolOutcome, WorldLifecycleEvent } from 'cortico/core/types.ts';
@@ -278,24 +277,10 @@ export interface McpModeRef { mode: McpMode }
 export interface CoopanionPersonaOptions extends CorminiOptions { mcpModeRef?: McpModeRef }
 /** 模式切换事件类型(世界侧 mode 帧处理后发出,meta 带 mode)。 */
 const MODE_EVENT_TYPE = 'desktop-pet.mode';
-/** MCP 生命周期工具名(世界工具定义):普通模式下不可增删服务成员。 */
+/** MCP 生命周期工具名(世界工具定义):普通模式隔离的正是这两样(加服务代码写入),已注册工具调用全放行。 */
 const MCP_LIFECYCLE_TOOLS: ReadonlySet<string> = new Set(['mcp_register', 'mcp_unregister']);
-/** 普通模式保留的通用 mcp_ 工具:列表与内层只读的调用口本体。 */
-const MCP_GENERIC_TOOLS: ReadonlySet<string> = new Set(['mcp_list', 'mcp_call']);
 /** 宠物文件写类工具:参数路径指向 mcp/ 时普通模式拒收(read_file/list_files/glob_files/grep_files 只读不在此列)。 */
 const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob']);
-
-/**
- * 服务工具在 World 工具表中的扁平名,镜像桌面宠物世界 adapter 的 worldToolName 约定
- * (`mcp_<id>_<tool>`,段规范化为小写 [a-z0-9_],全名超 64 字符截断加 4 位哈希),供 mcp_call 内层判定查表。
- */
-function flatMcpToolName(id: string, tool: string): string {
-  const part = (v: string): string => v.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-  const full = `mcp_${part(id)}_${part(tool)}`;
-  if (full.length <= 64) return full;
-  const hash = createHash('sha256').update(full).digest('hex').slice(0, 4);
-  return `${full.slice(0, 59)}_${hash}`;
-}
 
 /** 工作区相对路径的粗规范化:反斜杠转正斜杠,丢弃空段与 '.' 段('..' 段原样保留,由工作区层拒收)。 */
 function normalizeWorkspacePath(raw: string): string {
@@ -689,36 +674,14 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         });
     }
 
-    /** 直接形态的写类 MCP 工具:名带 `mcp_` 前缀约定(adapter 的 `mcp_<id>_<tool>` 扁平名)且标签含 write|act;生命周期与通用口(mcp_list/mcp_call)不在此列。 */
-    private isDirectMcpWrite(def: ToolDef): boolean {
-      return def.name.startsWith('mcp_')
-        && !MCP_LIFECYCLE_TOOLS.has(def.name)
-        && !MCP_GENERIC_TOOLS.has(def.name)
-        && (def.tags.includes('write') || def.tags.includes('act'));
-    }
-
     /**
-     * 普通模式执行拦截:命中返回拒绝回执文本,未命中返回 null。
-     * mcp_call 在原始工具源里按扁平名找到内层定义看标签,写类拒收;找不到定义放行交 registry 报错。
-     * 宠物写类工具的参数路径(path/from/to)规范化后落在 mcp/ 下拒收。
+     * 普通模式执行拦截(生命周期隔离):只拒两类——生命周期工具(mcp_register/mcp_unregister)与
+     * 宠物写类工具对 mcp/ 服务代码目录的写入;已注册 MCP 工具的一切调用全放行,不按标签分流。
+     * 服务内部的绕过手段(如工具实现里 eval 写文件)不在模式层管辖,模式层不围堵。
      */
-    private mcpModeBlockText(def: ToolDef, args: Record<string, unknown>, source: () => ToolDef[]): string | null {
+    private mcpModeBlockText(def: ToolDef, args: Record<string, unknown>): string | null {
       if (MCP_LIFECYCLE_TOOLS.has(def.name)) {
-        return `${def.name} is not available in normal MCP mode: MCP services cannot be added or removed here. Switch to dev mode to change services.`;
-      }
-      if (this.isDirectMcpWrite(def)) {
-        return `${def.name} is a write tool and is not available in normal MCP mode: only read-only MCP tools can be called.`;
-      }
-      if (def.name === 'mcp_call') {
-        const id = typeof args.id === 'string' ? args.id.trim() : '';
-        const tool = typeof args.tool === 'string' ? args.tool.trim() : '';
-        if (id && tool) {
-          const inner = source().find((d) => d.name === flatMcpToolName(id, tool));
-          if (inner && (inner.tags.includes('write') || inner.tags.includes('act'))) {
-            return `MCP tool ${tool} on service ${id} is a write tool and is not available in normal MCP mode: only read-only MCP tools can be called.`;
-          }
-        }
-        return null;
+        return `${def.name} is not available in normal MCP mode: registering and unregistering services is unavailable here (registered MCP tools remain callable). Switch to dev mode to change services.`;
       }
       if (FILE_WRITE_TOOLS.has(def.name)) {
         for (const key of ['path', 'from', 'to'] as const) {
@@ -726,7 +689,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           if (typeof raw !== 'string') continue;
           const path = normalizeWorkspacePath(raw);
           if (path === 'mcp' || path.startsWith('mcp/')) {
-            return `${def.name} refused: paths under mcp/ are read-only in normal mode (got ${path}). Switch to dev mode to change MCP service code.`;
+            return `${def.name} refused: writing service code under mcp/ is unavailable in normal mode (got ${path}); registered MCP tools remain callable. Switch to dev mode to change service code.`;
           }
         }
       }
@@ -735,7 +698,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
 
     private countedTools(tools: () => ToolDef[]): ToolDef[] {
       return tools()
-        .filter((def) => this.batchMode !== 'normal' || (!MCP_LIFECYCLE_TOOLS.has(def.name) && !this.isDirectMcpWrite(def)))
+        .filter((def) => this.batchMode !== 'normal' || !MCP_LIFECYCLE_TOOLS.has(def.name))
         .map((def) => {
         const handler = def.handler;
         if (!handler) return def;
@@ -752,7 +715,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             args = this.normalizeToolArgs(def, args);
             // 普通模式执行拦截(过期工具表兜底):计数之后、原 handler 之前;与 end_turn 两道守卫的工具集不相交。
             if (this.batchMode === 'normal') {
-              const blocked = this.mcpModeBlockText(def, args, tools);
+              const blocked = this.mcpModeBlockText(def, args);
               if (blocked) return { text: blocked, failed: true };
             }
             // 未汇报时先拒 end_turn:循环对 endsTurn 只看工具是否执行、仍会结束本批,但失败回执
@@ -812,7 +775,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.lastNotedMode = this.batchMode;
         this.core.injectInternal(
           this.batchMode === 'normal'
-            ? '[system] MCP mode is normal for this batch: read-only MCP tools, mcp_list and mcp_call to read-only tools are available; write MCP tools, mcp_register and mcp_unregister, and writes to mcp/ service files are disabled.'
+            ? '[system] MCP mode is normal for this batch: registered MCP tools remain callable; registering/unregistering services and writing service code under mcp/ are unavailable until development mode.'
             : '[system] MCP mode is dev for this batch: all MCP tools and service changes are available.',
           'notice',
         );

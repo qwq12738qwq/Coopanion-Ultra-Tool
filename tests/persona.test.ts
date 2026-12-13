@@ -1054,27 +1054,27 @@ describe('MCP 模式', () => {
     return { dir, p, ref, store, called, injected, defs, call, batch, wake, modeEvent, saves: () => saves };
   }
 
-  it('normal 批工具表排除写类 MCP 与生命周期,保留只读 MCP 与宠物文件工具;dev 批全在', async () => {
+  it('normal 批工具表仅排除生命周期工具,已注册 MCP 工具(未标注/act)全保留;dev 批全在', async () => {
     const n = modePersona({ mode: 'normal' });
     await n.batch(async () => {});
     const names = n.defs().map((t) => t.name);
-    for (const gone of ['mcp_register', 'mcp_unregister', 'mcp_svc_writething']) expect(names).not.toContain(gone);
-    for (const kept of ['mcp_svc_readthing', 'mcp_list', 'mcp_call', 'write_file', 'read_file']) expect(names).toContain(kept);
+    for (const gone of ['mcp_register', 'mcp_unregister']) expect(names).not.toContain(gone);
+    for (const kept of ['mcp_svc_writething', 'mcp_svc_readthing', 'mcp_list', 'mcp_call', 'write_file', 'read_file']) expect(names).toContain(kept);
     const d = modePersona({ mode: 'dev' });
     await d.batch(async () => {});
     const dnames = d.defs().map((t) => t.name);
     for (const kept of ['mcp_register', 'mcp_unregister', 'mcp_svc_writething']) expect(dnames).toContain(kept);
   });
 
-  it('normal 下 mcp_call 内层写工具被拒且本体未执行,内层只读放行', async () => {
+  it('normal 下 mcp_call 内层写/act 工具与直调写类 MCP 全放行执行,内层未找到亦放行', async () => {
     const m = modePersona({ mode: 'normal' });
     await m.batch(async () => {
-      const blocked = await m.call('mcp_call', { id: 'svc', tool: 'writeThing', args: {} }) as { text: string; failed?: boolean };
-      expect(blocked.failed).toBe(true);
-      expect(blocked.text).toContain('writeThing');
+      expect(await m.call('mcp_call', { id: 'svc', tool: 'writeThing', args: {} })).toBe('ok');
+      expect(await m.call('mcp_svc_writething', {})).toBe('ok');
       expect(await m.call('mcp_call', { id: 'svc', tool: 'readThing', args: {} })).toBe('ok');
+      expect(await m.call('mcp_call', { id: 'svc', tool: 'missingThing', args: {} })).toBe('ok');
     });
-    expect(m.called).toEqual(['mcp_call']);
+    expect(m.called).toEqual(['mcp_call', 'mcp_svc_writething', 'mcp_call', 'mcp_call']);
   });
 
   it('dev 批捕获的生命周期 handler 在 normal 新批被执行拦截拒收', async () => {
@@ -1109,19 +1109,19 @@ describe('MCP 模式', () => {
     });
   });
 
-  it('批中切 ref 不影响本批冻结,下一批生效', async () => {
+  it('批中切 normal 不影响本批冻结(生命周期本批仍可用),下一批生效', async () => {
     const m = modePersona({ mode: 'dev' });
     m.p.onDelivery({ events: m.wake as never });
-    const writeDef = m.defs().find((t) => t.name === 'mcp_svc_writething')!;
+    const regDef = m.defs().find((t) => t.name === 'mcp_register')!;
     m.ref.mode = 'normal';
-    await writeDef.handler!({}, ctx);
-    expect(m.called).toContain('mcp_svc_writething');
+    await regDef.handler!({ id: 'x', name: 'X', files: [] }, ctx);
+    expect(m.called).toContain('mcp_register');
     m.p.onBatchEnd();
     await m.batch(async () => {
-      const out = await writeDef.handler!({}, ctx) as { failed?: boolean };
+      const out = await regDef.handler!({ id: 'x', name: 'X', files: [] }, ctx) as { failed?: boolean };
       expect(out.failed).toBe(true);
     });
-    expect(m.defs().map((t) => t.name)).not.toContain('mcp_svc_writething');
+    expect(m.defs().map((t) => t.name)).not.toContain('mcp_register');
   });
 
   it('模式注记首批一次、切换批一次、未切换不重复', async () => {
@@ -1135,7 +1135,7 @@ describe('MCP 模式', () => {
     m.ref.mode = 'normal';
     await m.batch(async () => {});
     expect(notes()).toHaveLength(2);
-    expect(notes()[1]).toContain('normal');
+    expect(notes()[1]).toContain('registered MCP tools remain callable');
     await m.batch(async () => {});
     expect(notes()).toHaveLength(2);
   });

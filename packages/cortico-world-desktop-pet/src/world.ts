@@ -2489,7 +2489,6 @@ export class DesktopPetWorld implements World {
         onChange: () => this.reloadTools(),
         // 服务调用的生命周期帧走独立通道发给桌宠页；页没连上时 `sendPet` 只回 false，不影响调用
         onCall: (frame) => { this.server.sendPet(frame); },
-        ...(this.opts.mcpModeRef ? { modeRef: this.opts.mcpModeRef } : {}),
       });
       await this.mcp.start();
     } catch (err) {

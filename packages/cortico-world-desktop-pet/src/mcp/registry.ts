@@ -38,11 +38,6 @@ export interface McpRegistryOptions {
    * 调用结果与异常原样透传；没有这个回调就不发帧。
    */
   onCall?: (frame: McpCallFrame) => void;
-  /**
-   * Shared MCP mode state, owned by the assembly layer. In normal mode this exit refuses
-   * write/act tools without executing them; absent means dev.
-   */
-  modeRef?: { mode: 'dev' | 'normal' };
 }
 
 /** One service and the tools it contributed to the last build. */
@@ -232,19 +227,20 @@ export class McpRegistry {
    * Calls one tool on one service; never throws. This is the one exit every service call passes
    * through — the World tools built by `adapter`, `mcp_call` and the panel's manual call all land
    * here — so each call is framed with a start frame and a done/fail frame around it.
+   *
+   * The MCP mode boundary does not live here: normal mode isolates service lifecycle
+   * (register/unregister and service-code writes, enforced at the Persona and World handler
+   * layers); calls to already-registered tools pass through unconditionally, whatever their
+   * annotations say. Do not re-add tag-based gating at this exit.
    */
   async call(id: string, tool: string, args: unknown, ctx: ToolCallContext): Promise<ToolOutcome> {
     const seq = ++this.callSeq;
     this.emitCall({ t: 'mcp-call', seq, state: 'start', service: id, tool });
     try {
       const entry = this.entries.get(id);
-      // 普通模式兜底:内层工具带 write/act 标签时不执行(只读判定尊重服务声明的 readOnlyHint 所得标签)。
-      const view = entry?.tools.find((t) => t.name === tool);
       const outcome: ToolOutcome = !entry
         ? { text: `There is no MCP service with id ${id}.`, failed: true }
-        : this.opts.modeRef?.mode === 'normal' && view && (view.tags.includes('write') || view.tags.includes('act'))
-          ? { text: `MCP tool ${tool} on service ${id} is not available in normal mode: write tools are disabled; only read-only tools can be called.`, failed: true }
-          : await entry.service.call(tool, args, { signal: ctx.signal });
+        : await entry.service.call(tool, args, { signal: ctx.signal });
       this.emitCall({ t: 'mcp-call', seq, state: outcome.failed ? 'fail' : 'done', service: id, tool });
       return outcome;
     } catch (err) {
