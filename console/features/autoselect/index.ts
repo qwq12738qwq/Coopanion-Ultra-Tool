@@ -1,8 +1,8 @@
 /**
- * 「自动选择」原型页：普通/开发双模式各自维护供应商优先顺序，第一个非冷却供应商即当前使用；
- * 连续失败达阈值进入冷却，由每小时探测（原型中为按钮与分钟计时）恢复。
- * 名单只读消费 `GET /api/providers` 的公开路由（仅名称/模型等展示字段），读不到时用标注的原型演示名单；
- * 排序、阈值、冷却、探测状态仅存本机 localStorage，未接后端，不写任何供应商配置。
+ * 「自动选择」原型页（真实供应商排序预览）：普通/开发双模式各自维护供应商优先顺序，
+ * 当前使用是当前模式列表第一项的只读派生徽标。名单只读消费 `GET /api/providers` 的公开路由
+ * （仅名称/模型等展示字段），读取失败或为空时只显示失败/空态说明；
+ * 顺序、当前页签与计划阈值仅存本机 localStorage，未接后端，不改变供应商配置。
  */
 import { get } from '../../base/api.ts';
 import { dragList, moveGap, settledBox } from '../../base/drag.ts';
@@ -11,9 +11,8 @@ import type { Page, PageContext } from '../../base/page.ts';
 import { intro as pageIntro } from '../intro.ts';
 import { cssMs } from 'cortico-world-desktop-pet/web/motion-frames.js';
 import {
-  addTo, applyThreshold, currentOf, failuresOf, isCooling, minutesUntil, moveBy, parseStored,
-  recordFailure, recordSuccess, removeFrom, runProbeDue, seedState, serialize, setOrder,
-  DEFAULT_THRESHOLD, PROBE_MINUTES, STORAGE_KEY,
+  addTo, currentOf, moveBy, parseStored, removeFrom, seedState, serialize, setOrder,
+  DEFAULT_THRESHOLD, STORAGE_KEY,
   type AutoMode, type AutoSelectState,
 } from './state.ts';
 import { S } from './strings.ts';
@@ -21,38 +20,28 @@ import { S } from './strings.ts';
 /** Only the display fields of a provider entry are consumed. */
 interface ProviderLite { name: string; model: string | null; moduleTitle?: string }
 
-/** 演示名单：读不到真实名单时展示，页面以 msgline 明示为原型数据。 */
-const DEMO_PROVIDERS: readonly ProviderLite[] = [
-  { name: '示例供应商 A', model: 'model-a' },
-  { name: '示例供应商 B', model: 'model-b' },
-  { name: '示例供应商 C', model: 'model-c' },
-];
-
 interface RowRefs {
   el: HTMLElement;
   nameEl: HTMLElement;
   badgeSlot: HTMLElement;
   sub: HTMLElement;
-  count: HTMLElement;
-  cooldown: HTMLElement;
   up: HTMLButtonElement;
   down: HTMLButtonElement;
-  simFail: HTMLButtonElement;
 }
 
 export function mountAutoSelect(ctx: PageContext): void {
-  const { ui, root, lifecycle, signal } = ctx;
+  const { ui, root, signal } = ctx;
   const doc = root.ownerDocument;
   const storage = doc.defaultView?.localStorage;
   let state: AutoSelectState | null = null;
   const readStored = (): string | null => { try { return storage?.getItem(STORAGE_KEY) ?? null; } catch { return null; } };
   const save = (): void => { if (!state) return; try { storage?.setItem(STORAGE_KEY, serialize(state)); } catch { /* Storage may be unavailable. */ } };
+
   let catalog = new Map<string, ProviderLite>();
-  let demo = false;
 
   const intro = pageIntro(ui, S.pageTitle);
-  const demoLine = ui.msgline('');
-  demoLine.hidden = true;
+  const noticeLine = ui.msgline('', true);
+  noticeLine.hidden = true;
 
   const thresholdInput = ui.input({
     type: 'number',
@@ -62,9 +51,7 @@ export function mountAutoSelect(ctx: PageContext): void {
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1) { thresholdInput.value = String(state.threshold); return; }
       state.threshold = n;
-      applyThreshold(state, Date.now());
       save();
-      paint();
     },
   });
   thresholdInput.min = '1';
@@ -76,15 +63,14 @@ export function mountAutoSelect(ctx: PageContext): void {
     size: 'sm',
     value: 'normal',
     onSelect: (v) => {
-      if (!state) return;
+      if (!state || (v as AutoMode) === state.mode) return;
       state.mode = v as AutoMode;
       save();
       paint();
     },
   });
-  const probeLine = ui.h('span', 'autoselect-probeline muted');
   const controls = ui.h('div', 'autoselect-controls');
-  controls.append(ui.field(S.thresholdLabel, thresholdInput), modes.el, probeLine);
+  controls.append(ui.field(S.thresholdLabel, thresholdInput), modes.el);
 
   const orderSheet = ui.sheet({ title: S.orderTitle(S.modeNormal) });
   const orderTitle = orderSheet.el.querySelector('h3')!;
@@ -102,7 +88,7 @@ export function mountAutoSelect(ctx: PageContext): void {
 
   const foot = ui.h('p', 'muted autoselect-foot', S.footnote(STORAGE_KEY));
 
-  root.append(intro, demoLine, controls, orderSheet.el, notJoinedSheet.el, foot);
+  root.append(intro, noticeLine, controls, orderSheet.el, notJoinedSheet.el, foot);
 
   const rows = new Map<string, RowRefs>();
   const rowEls = (): HTMLElement[] =>
@@ -119,11 +105,7 @@ export function mountAutoSelect(ctx: PageContext): void {
     const badgeSlot = ui.h('span', 'autoselect-badge');
     nameLine.append(nameEl, badgeSlot);
     const sub = ui.h('div', 'autoselect-sub');
-    const count = ui.h('span', 'autoselect-count');
-    const cooldown = ui.h('span', 'autoselect-cooldown');
-    const subLine = ui.h('div', 'autoselect-subline');
-    subLine.append(sub, count, cooldown);
-    main.append(nameLine, subLine);
+    main.append(nameLine, sub);
 
     const up = ui.button('↑', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, -1); save(); paint(); } });
     up.setAttribute('aria-label', S.moveUp);
@@ -131,37 +113,26 @@ export function mountAutoSelect(ctx: PageContext): void {
     const down = ui.button('↓', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, 1); save(); paint(); } });
     down.setAttribute('aria-label', S.moveDown);
     down.title = S.moveDown;
-    const simFail = ui.button(S.simFail, { size: 'sm', onClick: () => { if (!state) return; recordFailure(state, state.mode, name, Date.now()); save(); paint(); } });
-    const simSuccess = ui.button(S.simSuccess, {
-      size: 'sm',
-      onClick: () => { if (!state) return; recordSuccess(state, state.mode, name); save(); paint(); },
-    });
-    const probeNow = ui.button(S.probeNow, {
-      size: 'sm',
-      onClick: () => { if (!state) return; recordSuccess(state, state.mode, name); save(); paint(); },
-    });
     const remove = ui.button(S.remove, { size: 'sm', onClick: () => { if (!state) return; removeFrom(state, state.mode, name); save(); paint(); } });
     remove.title = S.removeTitle;
     const actions = ui.h('div', 'autoselect-actions');
-    actions.append(up, down, simFail, simSuccess, probeNow, remove);
+    actions.append(up, down, remove);
     el.append(grip, main, actions);
-    return { el, nameEl, badgeSlot, sub, count, cooldown, up, down, simFail };
+    return { el, nameEl, badgeSlot, sub, up, down };
   }
 
   function paint(animate = true): void {
     const st = state;
     if (!st) return;
-    const now = Date.now();
     const mode = st.mode;
     const m = st.modes[mode];
-    const current = currentOf(st, mode, now);
+    const current = currentOf(st, mode);
     const modeLabel = mode === 'normal' ? S.modeNormal : S.modeDev;
     orderTitle.textContent = S.orderTitle(modeLabel);
     if (modes.value !== mode) modes.setValue(mode);
     if (doc.activeElement !== thresholdInput) thresholdInput.value = String(st.threshold);
-    probeLine.textContent = `${S.probeEvery(PROBE_MINUTES)} · ${S.nextProbeIn(minutesUntil(st.nextProbeAt, now))}`;
 
-    currentLine.textContent = current ? S.usingNow(current) : m.order.length ? S.allCooling : S.emptyList;
+    currentLine.textContent = current ? S.usingNow(current) : S.emptyList;
     currentLine.classList.toggle('is-empty', !current);
 
     const reflow = animate ? measureReflow(listEl, ':scope > .autoselect-row', (el) => el.classList.contains('autoselect-drag-copy') ? undefined : el.dataset.name) : null;
@@ -172,27 +143,24 @@ export function mountAutoSelect(ctx: PageContext): void {
       let refs = rows.get(name);
       if (!refs) { refs = createRow(name); rows.set(name, refs); }
       listEl.append(refs.el);
-      const cooling = isCooling(m, name, now);
       const entry = catalog.get(name);
       refs.nameEl.textContent = name;
       refs.sub.textContent = entry?.model ?? entry?.moduleTitle ?? '';
-      refs.count.textContent = S.failCount(failuresOf(m, name), st.threshold);
-      refs.cooldown.textContent = cooling ? S.nextProbeIn(minutesUntil(st.nextProbeAt, now)) : '';
-      refs.badgeSlot.replaceChildren(
-        ...(current === name ? [ui.pill(S.inUse, 'on')] : cooling ? [ui.chip(S.cooling, 'warn')] : []),
-      );
+      refs.badgeSlot.replaceChildren(...(current === name ? [ui.pill(S.inUse, 'on')] : []));
       refs.el.classList.toggle('is-current', current === name);
-      refs.el.classList.toggle('is-cooling', cooling);
       refs.up.disabled = i === 0;
       refs.down.disabled = i === m.order.length - 1;
-      refs.simFail.disabled = cooling;
     });
-    if (!m.order.length) listEl.append(emptyEl);
-    emptyEl.textContent = m.order.length ? '' : S.emptyList;
+    if (!m.order.length) {
+      emptyEl.textContent = catalog.size ? S.emptyList : S.noProviders;
+      listEl.append(emptyEl);
+    }
 
     const notJoined = [...catalog.keys()].filter((name) => !wanted.has(name));
     notJoinedEl.replaceChildren();
-    if (!notJoined.length) {
+    if (!catalog.size) {
+      notJoinedEl.append(ui.placeholder(S.noProviders));
+    } else if (!notJoined.length) {
       notJoinedEl.append(ui.placeholder(S.allJoined));
     } else {
       for (const name of notJoined) {
@@ -260,15 +228,9 @@ export function mountAutoSelect(ctx: PageContext): void {
     copyClass: 'autoselect-drag-copy',
   }, signal);
 
-  // 按分钟计时的探测展示：到点执行一次模拟探测（全部冷却解除、计数归零），随后推进下一次时刻。
-  lifecycle.interval(() => {
-    if (!state) return;
-    if (runProbeDue(state, Date.now())) save();
-    paint(false);
-  }, 60_000);
-
   void (async (): Promise<void> => {
     let list: ProviderLite[] = [];
+    let loadError: string | null = null;
     try {
       const data = await get<{ providers?: Array<{ name?: unknown; model?: unknown; moduleTitle?: unknown }> }>('/api/providers', { signal });
       list = (data?.providers ?? []).flatMap((p) => (
@@ -276,16 +238,15 @@ export function mountAutoSelect(ctx: PageContext): void {
           ? [{ name: p.name, model: typeof p.model === 'string' ? p.model : null, moduleTitle: typeof p.moduleTitle === 'string' ? p.moduleTitle : undefined }]
           : []
       ));
-    } catch { /* fall through to the demo list below */ }
+    } catch (err) {
+      loadError = err instanceof Error ? err.message : String(err);
+    }
     if (signal.aborted) return;
-    demo = !list.length;
-    if (demo) list = [...DEMO_PROVIDERS];
     catalog = new Map(list.map((p) => [p.name, p]));
-    const now = Date.now();
-    state = parseStored(readStored(), list.map((p) => p.name), now) ?? seedState(list.map((p) => p.name), now);
-    runProbeDue(state, now);
-    demoLine.hidden = !demo;
-    demoLine.textContent = demo ? S.demoFallback : '';
+    const names = list.map((p) => p.name);
+    state = parseStored(readStored(), names) ?? seedState(names);
+    noticeLine.hidden = !loadError;
+    noticeLine.textContent = loadError ? S.loadFailed(loadError) : '';
     save();
     paint(false);
   })();
