@@ -786,6 +786,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     /**
      * 模式事件登记:meta.mode 合法时写回共享 modeRef 并经 personaState 落盘。
      * 批已冻结,本批仍按 batchMode 执行,切换下一批生效;模式事件不是优先事件,不触发 fork。
+     * 事件以 piggyback 搭下一批到达、不单独唤醒(模式是配置不是对话),故落盘窗口为切换到下一批
+     * 投递之间:窗口内退出应用则重启回退上次落盘值,模式注记在首个生效批按新 batchMode 出现。
      */
     private applyModeEvents(events: readonly EventEnvelope[]): void {
       if (!this.core) return;

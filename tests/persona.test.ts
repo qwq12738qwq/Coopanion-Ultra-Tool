@@ -1140,6 +1140,16 @@ describe('MCP 模式', () => {
     expect(notes()).toHaveLength(2);
   });
 
+  it('piggyback 模式事件到达批已按新模式生效(注记与表过滤同批)', async () => {
+    const m = modePersona({ mode: 'dev' });
+    await m.batch(async () => { await m.call('write_file', { path: 'a.md', content: 'x' }); });
+    m.ref.mode = 'normal';
+    await m.batch(async () => {
+      expect(m.defs().map((t) => t.name)).not.toContain('mcp_register');
+    }, m.modeEvent('normal'));
+    expect(m.injected.filter((t) => t.includes('registered MCP tools remain callable'))).toHaveLength(1);
+  });
+
   it('模式事件经 onDelivery 落盘 personaState,新 Persona attach 读回', async () => {
     const store: Record<string, unknown> = {};
     const m = modePersona({ mode: 'dev' }, store);

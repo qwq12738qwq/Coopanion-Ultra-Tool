@@ -289,4 +289,28 @@ describe('MCP 模式（世界 handler）', () => {
     const through = await reg.handler!({ id: 'x', name: 'X', files: [] }, {} as never) as { text: string; failed?: boolean };
     expect(through.text).not.toContain('normal mode');
   });
+
+  it('mode 帧以 piggyback 推送(不唤醒新批),ref 即时写', async () => {
+    const ref: { mode: 'dev' | 'normal' } = { mode: 'dev' };
+    const world = makeWorld({ mcpModeRef: ref });
+    const host = new FakeHost();
+    await world.start(host);
+    (world as unknown as { onPage(m: Record<string, unknown>): void }).onPage({ t: 'mode', mode: 'normal' });
+    expect(ref.mode).toBe('normal');
+    expect(host.events).toHaveLength(1);
+    expect(host.events[0]).toMatchObject({ type: 'desktop-pet.mode', meta: { mode: 'normal' } });
+    expect(host.pushOpts[0]).toEqual({ trigger: 'piggyback' });
+  });
+
+  it('草稿在途时 mode 帧仍切换(draft 不再吞帧)', async () => {
+    const ref: { mode: 'dev' | 'normal' } = { mode: 'dev' };
+    const world = makeWorld({ mcpModeRef: ref });
+    const host = new FakeHost();
+    await world.start(host);
+    (world as unknown as { draft: unknown }).draft = { text: 'half typed', images: [] };
+    (world as unknown as { onPage(m: Record<string, unknown>): void }).onPage({ t: 'mode', mode: 'normal' });
+    expect(ref.mode).toBe('normal');
+    expect(host.events).toHaveLength(1);
+    expect(host.pushOpts[0]).toEqual({ trigger: 'piggyback' });
+  });
 });
