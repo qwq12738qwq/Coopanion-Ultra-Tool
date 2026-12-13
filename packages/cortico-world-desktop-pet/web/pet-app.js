@@ -621,17 +621,16 @@ function dropAsks() {
   if (item && item.kind === 'ask' && !item.answered && !item.confirm) closeBubble();
 }
 
-function openBubble(kind, html) {
-  item.cursorAt = cursor.at;
-  item.cursorHolding = false;
-  bubble.className = 'bubble ' + kind;
-  bubble.style.maxWidth = '';
-  bubble.removeAttribute('aria-label');
-  delete bubble.dataset.kind; delete bubble.dataset.icon;
-  bubble.innerHTML = html;
-  bubble.hidden = false;
-  void bubble.offsetWidth;
-  bubble.classList.add('pop');
+function openBubble(kind, html, el = bubble, it = item) {
+  if (it) { it.cursorAt = cursor.at; it.cursorHolding = false; }
+  el.className = 'bubble ' + kind;
+  el.style.maxWidth = '';
+  el.removeAttribute('aria-label');
+  delete el.dataset.kind; delete el.dataset.icon;
+  el.innerHTML = html;
+  el.hidden = false;
+  void el.offsetWidth;
+  el.classList.add('pop');
 }
 /**
  * Coo's bubble for a line of `text`, as narrow as the whole line allows (ui.js balancedWidth): the line types into it,
@@ -1684,25 +1683,25 @@ function setStatus(next) {
   if (prev?.kind !== next?.kind) status.since = T;
   status.wanted = next;
 }
-function drawStatus(next, pop) {
+function drawStatus(next, pop, el = bubble) {
   const icon = next.kind;
-  if (!bubble.classList.contains('status') || bubble.dataset.icon !== icon) {
-    bubble.className = 'bubble status';
-    bubble.style.maxWidth = '';
-    bubble.dataset.icon = icon;
-    bubble.innerHTML = `<span class="status-icon">${ICONS[`status_${icon}`] || ICONS.status_work}</span><span class="status-text"></span>`;
+  if (!el.classList.contains('status') || el.dataset.icon !== icon) {
+    el.className = 'bubble status';
+    el.style.maxWidth = '';
+    el.dataset.icon = icon;
+    el.innerHTML = `<span class="status-icon">${ICONS[`status_${icon}`] || ICONS.status_work}</span><span class="status-text"></span>`;
   }
-  bubble.dataset.kind = next.kind;
+  el.dataset.kind = next.kind;
   const { head, left, tail } = statusParts(next);
   // the seconds left change every second; hidden from screen readers, the status is read once
   const seconds = document.createElement('span');
   seconds.setAttribute('aria-hidden', 'true');
   seconds.textContent = left;
-  bubble.querySelector('.status-text').replaceChildren(head, seconds, tail);
-  bubble.setAttribute('aria-label', next.kind === 'think' ? t('status.thinking') : head + tail);
-  bubble.classList.remove('fading');
-  bubble.hidden = false;
-  if (pop) { bubble.classList.remove('pop'); void bubble.offsetWidth; bubble.classList.add('pop'); }
+  el.querySelector('.status-text').replaceChildren(head, seconds, tail);
+  el.setAttribute('aria-label', next.kind === 'think' ? t('status.thinking') : head + tail);
+  el.classList.remove('fading');
+  el.hidden = false;
+  if (pop) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
 }
 /** The status's words around the seconds left: a countdown shows the whole seconds left to `endsAt`, and nothing once they run out. A thinking with no words of its own reads `status.thinking`. */
 function statusParts(s) {
@@ -1820,58 +1819,65 @@ function trimMcpCalls() {
 }
 function syncMcpPanel() { mcpPanel.hidden = mcpCalls.size === 0; }
 
-/* ---------- 提醒卫星:主气泡斜下方的小气泡,fork 的 pet_say 与插话乐观帧走这里 ---------- */
-/** 同时存在的卫星上限;满时最老的一颗先淡出让位。 */
+/* ---------- 提醒卫星:主气泡的第二个实例,只是错落在主气泡左下/右下 ---------- */
+/** 同时存在的卫星上限;满时最老的一颗按主气泡淡出方式让位。 */
 const SAT_MAX = 2;
 const satellitesBox = $('#satellites');
-/** 活跃卫星:{el, textEl, side, phase, shown, acc, spoken, text, holdUntil, fadeAt, dying, born};phase 为 thinking/speech/hold/fade。 */
+/** 活跃卫星(最多 SAT_MAX 个,DOM 从池复用):{el, side, phase, born, beats, i, beatDone, shown, acc, spoken, fired, startAt, holdUntil, fadeAt, dying};phase 为 thinking/speech。 */
 const satellites = [];
+/** 备用气泡元素(至多 SAT_MAX 个)。 */
+const satellitePool = [];
+/** 主气泡最近一次实际矩形(bubbleRect);主气泡出现过之后卫星以它为锚。 */
+let mainBubbleRect = null;
 
 function onSatellite(m) {
   if (m.phase === 'speech' && Array.isArray(m.beats)) showSatelliteSpeech(m.beats);
   else if (m.phase === 'thinking') acquireSatellite();
 }
 
-/** 新卫星先显示思考星形;speech 帧按到达顺序绑给最老的那颗思考卫星,没有等待中的就新建一颗直接说。 */
+/** 新卫星走主气泡 thinking 状态的渲染原样(drawStatus 同一管线);speech 帧按到达顺序绑给最老的那颗,未配对时新建一颗直接说。 */
 function acquireSatellite() {
   while (satellites.filter((s) => !s.dying).length >= SAT_MAX) retireSatellite(satellites.find((s) => !s.dying));
-  const el = document.createElement('div');
-  el.className = 'bubble say satellite';
-  el.innerHTML = `<span class="status-icon sat-icon">${ICONS.status_thinking}</span>`;
-  const sat = { el, textEl: null, side: 'right', phase: 'thinking', shown: 0, acc: 0, spoken: null, text: '', holdUntil: 0, fadeAt: -1, dying: false, born: T };
+  const el = satellitePool.pop() ?? document.createElement('div');
+  el.className = 'bubble satellite';
+  el.style.cssText = '';
+  el.removeAttribute('data-kind'); el.removeAttribute('data-icon'); el.removeAttribute('aria-label');
   satellitesBox.append(el);
-  sat.side = pickSatelliteSide();
+  const sat = { el, side: 'right', phase: 'thinking', born: T, beats: [], i: -1, beatDone: false, shown: 0, acc: 0, spoken: null, fired: 0, startAt: 0, holdUntil: 0, fadeAt: -1, dying: false };
+  drawStatus({ kind: 'thinking', text: '' }, true, el);
+  el.classList.add('satellite');
+  sat.side = pickSatelliteSide(el.offsetWidth);
   satellites.push(sat);
-  el.classList.add('pop');
-  placeSatellites(at()?.bubble);
+  placeSatellites();
   return sat;
 }
 
 function showSatelliteSpeech(beats) {
-  const text = beats.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('');
   const sat = satellites.find((s) => !s.dying && s.phase === 'thinking') ?? acquireSatellite();
+  sat.beats = beats;
+  sat.i = -1;
+  sat.beatDone = false;
   sat.phase = 'speech';
-  sat.text = text;
-  sat.shown = 0; sat.acc = 0; sat.spoken = null;
-  sat.el.innerHTML = '<p class="b-text"></p>';
-  sat.textEl = sat.el.querySelector('.b-text');
-  sat.el.style.maxWidth = '';
-  fitLine(text, sat.el);
-  sat.el.classList.remove('pop'); void sat.el.offsetWidth; sat.el.classList.add('pop');
-  placeSatellites(at()?.bubble);
 }
 
-/** 两侧活跃数少者胜;平局选头部空间大的一侧。 */
-function pickSatelliteSide() {
+/** 两侧活跃数少者胜;平局按主气泡两侧空间选大的一侧,选中的一侧放不下时换另一侧(fitsRight 同口径)。 */
+function pickSatelliteSide(w) {
   const heads = satellites.filter((s) => !s.dying);
-  const left = heads.filter((s) => s.side === 'left').length;
-  const right = heads.length - left;
-  if (left !== right) return left < right ? 'left' : 'right';
-  const headX = at()?.bubble.x ?? innerWidth / 2;
-  return headX >= innerWidth - headX ? 'left' : 'right';
+  const leftCount = heads.filter((s) => s.side === 'left').length;
+  const rightCount = heads.length - leftCount;
+  if (leftCount !== rightCount) return leftCount < rightCount ? 'left' : 'right';
+  const r = mainRectOf();
+  if (!r) return 'right';
+  const roomLeft = r.left, roomRight = innerWidth - r.right;
+  let side = roomLeft >= roomRight ? 'left' : 'right';
+  const fits = side === 'right'
+    ? fitsRight(w, r.right + CONTROL_GAP, innerWidth)
+    : r.left - CONTROL_GAP - w >= 8;
+  if (!fits) side = side === 'right' ? 'left' : 'right';
+  return side;
 }
 
-/** 让位:立即淡出(沿用 say 的淡出时长),到期由 stepSatellites 销毁。 */
+/** 让位:立即淡出(主气泡 say 的淡出方式),到期由 stepSatellites 收回池里。 */
 function retireSatellite(sat) {
   if (!sat || sat.dying) return;
   sat.dying = true;
@@ -1882,48 +1888,84 @@ function retireSatellite(sat) {
 function destroySatellite(sat) {
   satellites.splice(satellites.indexOf(sat), 1);
   sat.el.remove();
+  sat.el.className = '';
+  sat.el.innerHTML = '';
+  sat.el.style.cssText = '';
+  sat.el.removeAttribute('data-kind'); sat.el.removeAttribute('data-icon'); sat.el.removeAttribute('aria-label');
+  if (satellitePool.length < SAT_MAX) satellitePool.push(sat.el);
 }
 
-/** 卫星的打字、停留与淡出与主气泡 say 同款(typeText 与 fitLine 是同一管线);思考卫星超过 30 秒无发言即淡出(fork 失败兜底)。 */
+/**
+ * 卫星的每一拍都走主气泡 say 在 stepDialog 里的同一路径(openBubble/fitLine/typeText 同一管线,
+ * actions 与 anchors 照样执行,停留时长公式相同);思考卫星超过 30 秒无发言即淡出(fork 失败兜底)。
+ */
 function stepSatellites(dt) {
   for (const sat of [...satellites]) {
-    if (sat.dying || sat.phase === 'fade') {
+    if (sat.dying) {
       if (T - sat.fadeAt >= LINE_FADE) destroySatellite(sat);
       continue;
     }
-    if (sat.phase === 'speech') {
-      typeText(sat, sat.text, dt, [], sat.textEl);
-      if (sat.shown >= sat.text.length) {
-        sat.phase = 'hold';
-        sat.holdUntil = T + (prefs.sayBubbleHoldSec || (1.6 + sat.text.length * .07) / prefs.bubbleSpeed);
-      }
-    } else if (sat.phase === 'thinking' && T - sat.born > 30) {
-      retireSatellite(sat);
-    } else if (sat.phase === 'hold' && T >= sat.holdUntil) {
-      sat.phase = 'fade';
-      sat.fadeAt = T;
-      sat.el.classList.add('fading');
+    if (sat.phase === 'thinking') {
+      if (T - sat.born > 30) retireSatellite(sat);
+      continue;
+    }
+    if (sat.i < 0 || sat.beatDone) {
+      if (sat.beatDone && T < sat.holdUntil) continue;
+      sat.i++;
+      sat.beatDone = false;
+      if (sat.i >= sat.beats.length) { retireSatellite(sat); continue; }
+      const b = sat.beats[sat.i];
+      let lead = 0;
+      for (const a of b.actions || []) { acts.push(a); lead = .45; }
+      sat.shown = 0; sat.acc = 0; sat.fired = 0; sat.startAt = T + lead; sat.spoken = null;
+      if (b.text) { openBubble('say', '<p class="b-text"></p>', sat.el, sat); fitLine(b.text, sat.el); sfx.pop(); }
+      else sat.el.hidden = true;
+      continue;
+    }
+    const b = sat.beats[sat.i];
+    if (T < sat.startAt) continue;
+    if (!b.text) { sat.beatDone = true; sat.holdUntil = T + .8 / prefs.bubbleSpeed; continue; }
+    typeText(sat, b.text, dt, b.anchors || [], sat.el.querySelector('.b-text'));
+    if (sat.shown >= b.text.length && !sat.beatDone) {
+      sat.beatDone = true;
+      const last = sat.i === sat.beats.length - 1;
+      const auto = (last ? 1.6 + b.text.length * .07 : .9 + b.text.length * .03) / prefs.bubbleSpeed;
+      sat.holdUntil = T + (prefs.sayBubbleHoldSec || auto);
     }
   }
-  placeSatellites(at()?.bubble);
+  placeSatellites();
 }
 
-/** 每帧按头部几何重排:同侧按创建顺序向下堆叠(各自实际高度 + CONTROL_GAP),与主气泡上下错开;无身体布局时藏起。 */
-function placeSatellites(a) {
+/** 主气泡的实际矩形:正在显示时现取(bubbleRect),收起后沿用最近一次;从未出现时按 place() 的算法以状态气泡的宽推得。 */
+function mainRectOf() {
+  if (!bubble.hidden) { mainBubbleRect = bubbleRect(); return mainBubbleRect; }
+  if (mainBubbleRect) return mainBubbleRect;
+  const a = at()?.bubble;
+  if (!a) return null;
+  const bw = Math.min(220 * prefs.bubbleSize, innerWidth - 20);
+  const left = clamp(a.x - bw / 2 + (at()?.facing ?? 1) * 26, 10, Math.max(10, innerWidth - bw - 10));
+  const bottom = a.y - 18 * prefs.bubbleSize;
+  return { left, right: left + bw, bottom, top: bottom };
+}
+
+/** 每帧按主气泡矩形重排:纵向从主气泡底边错开一个台阶(尾巴高 + 间隙),同侧按创建顺序以实际高度向下堆叠;无锚可依时藏起。 */
+function placeSatellites() {
+  const r = mainRectOf();
   const stacked = { left: 0, right: 0 };
   for (const sat of satellites) {
     const el = sat.el;
     if (sat.dying) continue;
-    if (!a) { el.style.visibility = 'hidden'; continue; }
+    if (!r) { el.style.visibility = 'hidden'; continue; }
     el.style.visibility = '';
     const bw = el.offsetWidth, bh = el.offsetHeight;
-    const top = clamp(a.y + 18 * prefs.bubbleSize + stacked[sat.side], 8, Math.max(8, innerHeight - bh - 8));
-    stacked[sat.side] += bh + CONTROL_GAP;
-    const left = clamp(sat.side === 'right' ? a.x + 26 : a.x - bw - 26, 10, Math.max(10, innerWidth - bw - 10));
+    const step = 11 * prefs.bubbleSize + CONTROL_GAP;
+    const top = clamp(r.bottom + step + stacked[sat.side], 8, Math.max(8, innerHeight - bh - 8));
+    stacked[sat.side] += bh + step;
+    const left = clamp(sat.side === 'right' ? r.right + CONTROL_GAP : r.left - bw - CONTROL_GAP, 10, Math.max(10, innerWidth - bw - 10));
     el.style.left = f(left) + 'px';
     el.style.top = f(top) + 'px';
     el.style.bottom = 'auto';
-    el.style.setProperty('--tail', f(tailAt(bw, a.x - left, prefs.bubbleSize)) + 'px');
+    el.style.setProperty('--tail', f(tailAt(bw, (at()?.bubble.x ?? (r.left + r.right) / 2) - left, prefs.bubbleSize)) + 'px');
   }
 }
 

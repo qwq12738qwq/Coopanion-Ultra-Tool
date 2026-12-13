@@ -247,12 +247,8 @@ body.desk .floor{display:none}
 .bubble.say:hover{border-color:var(--skin-eye)}
 .bubble.say:hover::before{background:var(--skin-eye)}
 .bubble.say.fading{opacity:0; pointer-events:none}
-/* 提醒卫星:主气泡斜下方的独立小气泡,底座仍是 .bubble,尾巴翻向上指向头部;动画与存活由 pet-app.js 管 */
+/* 提醒卫星:主气泡斜下方的独立小气泡,与主气泡同为 .bubble 实例(状态气泡或 say 气泡),无专属外形,尾巴与主气泡一致 */
 .satellites{position:fixed; inset:0; z-index:3; pointer-events:none}
-.bubble.satellite{display:flex; align-items:center; justify-content:center; gap:6px; pointer-events:none}
-.bubble.satellite::before, .bubble.satellite::after{bottom:auto; top:-11px; transform-origin:center; transform:rotate(180deg)}
-.bubble.satellite::after{translate:0 calc(var(--tail-line, 2.5px) * 1.4142)}
-.satellite .sat-icon svg{width:calc(18px * var(--bubble-font, 1)); height:calc(18px * var(--bubble-font, 1)); animation:spin 4s linear infinite}
 .bubble.ask{min-width:min(calc(236px * var(--bubble-size, 1)), calc(100vw - 20px))}
 .bubble.pop{animation:bubble-in var(--motion-slow) var(--motion-pop)}
 @keyframes bubble-in{from{transform:scale(.5); opacity:0}}
@@ -709,7 +705,6 @@ body.desk .floor{display:none}
   .status[data-kind="think"] circle:nth-child(2) { animation-delay: .16s !important; }
   .status[data-kind="think"] circle:nth-child(3) { animation-delay: .32s !important; }
   .status[data-kind="thinking"] .status-icon svg { animation-name: spin !important; animation-duration: 4s !important; animation-timing-function: linear !important; animation-iteration-count: infinite !important; }
-  .satellite .sat-icon svg { animation-name: spin !important; animation-duration: 4s !important; animation-timing-function: linear !important; animation-iteration-count: infinite !important; }
   .status[data-kind="wait"] svg { animation-name: status-wait !important; animation-duration: 2.8s !important; animation-timing-function: ease-in-out !important; animation-iteration-count: infinite !important; }
   .d-bar.wait i { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; }
   .tool.holding::after { animation-duration: var(--hold, .5s) !important; }
