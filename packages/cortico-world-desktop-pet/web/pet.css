@@ -331,11 +331,12 @@ body.desk .floor{display:none}
 .b-expand:hover{color:var(--text)}
 .b-expand svg{width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.6px; stroke-linecap:round; stroke-linejoin:round}
 .b-expand svg *{vector-effect:non-scaling-stroke}
-.b-prio{flex:none; display:grid; place-items:center; width:26px; height:26px; padding:0; border:0; border-radius:50%; background:none; color:var(--muted); cursor:pointer}
+.b-prio, .b-mode{flex:none; display:grid; place-items:center; width:26px; height:26px; padding:0; border:0; border-radius:50%; background:none; color:var(--muted); cursor:pointer}
 .b-prio:hover{color:var(--text)}
-.b-prio[aria-pressed="true"]{color:var(--skin-eye)}
-.b-prio svg{width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.6px; stroke-linecap:round; stroke-linejoin:round}
-.b-prio svg *{vector-effect:non-scaling-stroke}
+.b-prio[aria-pressed="true"], .b-mode[aria-pressed="true"]{color:var(--skin-eye)}
+.b-prio svg, .b-mode svg{width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.6px; stroke-linecap:round; stroke-linejoin:round}
+.b-prio svg *, .b-mode svg *{vector-effect:non-scaling-stroke}
+.b-mode[disabled]{cursor:default}
 .b-opt.dim, .b-own.dim{opacity:.35}
 /* pictures pasted into the typing box: one row of thumbnails above it; the box holds no more than fits */
 .b-imgs{display:flex; gap:6px; margin-bottom:8px}
@@ -572,6 +573,7 @@ body.desk .floor{display:none}
 /* a switch that is off, as a hover button and in the menu alike: its icon muted on a neutral grey face and ring, a little
    see-through; the voice switch is also muted while the recognizer is not ready, and its hover button lit while hearing */
 .tool.off{color:var(--muted); background:color-mix(in srgb, #9AA0A8 28%, var(--surface)); opacity:.75}
+.tool[disabled]{opacity:.35; pointer-events:none}
 .tool.off:not(:hover){border-color:color-mix(in srgb, #9AA0A8 70%, var(--surface))}
 /* not ready yet: muted, at the same line weight (a faded icon reads as a thinner one) */
 .tool.waiting{color:var(--muted)}

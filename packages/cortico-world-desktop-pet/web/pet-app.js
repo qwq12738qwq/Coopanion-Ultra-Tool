@@ -50,6 +50,8 @@ const prefs = {
   voice: { enabled: false, ready: false, detail: null, hint: '', mode: 'hold' },
   /** The actions shown as buttons beside the pet on hover. */
   hoverButtons: ['chat', 'voice'],
+  /** MCP 模式:'dev' 或 'normal',缺省开发模式;以世界快照为准,切换先乐观更新。 */
+  mcpMode: 'dev',
   rememberPosition: false,
   /** Double-clicking the pet opens the typing box. */
   doubleClickChat: false,
@@ -478,6 +480,7 @@ function applyPrefs(p) {
   if (typeof p.hideFromCapture === 'boolean') host?.hideFromCapture?.(p.hideFromCapture);
   if (typeof p.clickThrough === 'boolean') { prefs.clickThrough = p.clickThrough; host?.clickThrough?.(p.clickThrough); }
   if (Array.isArray(p.hoverButtons)) prefs.hoverButtons = p.hoverButtons.filter((id) => typeof id === 'string' && id in ACTIONS);
+  if (p.mcpMode === 'dev' || p.mcpMode === 'normal') prefs.mcpMode = p.mcpMode;
   if (p.bot) { prefs.bot = p.bot; if (!menu.hidden && !menu.querySelector('.m-rail.confirm')) renderMenuRail(); }
   if (typeof p.language === 'string' && p.language !== language()) void switchLanguage(p.language);
   if ('status' in p) setStatus(p.status);
@@ -1288,7 +1291,7 @@ function openInput() {
   const expand = prefs.bot?.buttons?.chat
     ? `<button class="b-expand" type="button" aria-label="${esc(t('bubble.expand'))}" title="${esc(t('bubble.expand'))}">${ICONS.expand}</button>`
     : '';
-  openBubble('ask', `${sideColumn(t('bubble.close'), false, true)}<div class="b-imgs" hidden></div><form class="b-own b-type"><textarea rows="1" autocomplete="off" placeholder="${esc(t('bubble.typePlaceholder'))}" aria-label="${esc(t('bubble.typeLabel'))}"></textarea><span class="b-acts"><span class="b-count" hidden></span>${expand}<button type="button" class="b-prio" aria-pressed="false">${ICONS.bolt}</button><button type="submit" aria-label="${esc(t('bubble.send'))}" title="${esc(t('bubble.send'))}">${ICONS.send}</button></span></form><span class="b-hint b-limit" role="status" hidden></span><span class="b-hint b-note" hidden></span>`);
+  openBubble('ask', `${sideColumn(t('bubble.close'), false, true)}<div class="b-imgs" hidden></div><form class="b-own b-type"><textarea rows="1" autocomplete="off" placeholder="${esc(t('bubble.typePlaceholder'))}" aria-label="${esc(t('bubble.typeLabel'))}"></textarea><span class="b-acts"><span class="b-count" hidden></span>${expand}<button type="button" class="b-prio" aria-pressed="false">${ICONS.bolt}</button><button type="button" class="b-mode" aria-pressed="${prefs.mcpMode === 'dev'}" disabled>${ICONS.persona_forge}</button><button type="submit" aria-label="${esc(t('bubble.send'))}" title="${esc(t('bubble.send'))}">${ICONS.send}</button></span></form><span class="b-hint b-limit" role="status" hidden></span><span class="b-hint b-note" hidden></span>`);
   const form = bubble.querySelector('form'), input = form.querySelector('textarea');
   const tray = bubble.querySelector('.b-imgs'), note = bubble.querySelector('.b-note');
   let shown = null, moving = [], wideAnim = null, heightAnim = null;
@@ -2099,6 +2102,14 @@ const ACTIONS = {
       send({ t: 'prefs', cua: on });
     },
   },
+  mcpMode: {
+    keep: true,
+    icon: () => ICONS.persona_forge,
+    on: () => prefs.mcpMode === 'dev',
+    disabled: () => modeSwitchBlocked(),
+    state: () => `${t('action.mcpMode')} · ${t(prefs.mcpMode === 'dev' ? 'action.mcpDev' : 'action.mcpNormal')}`,
+    run: () => toggleMcpMode(),
+  },
   worlds: {
     // only where the embedding app has a World list to show
     available: () => !!prefs.bot?.buttons?.worlds,
@@ -2124,6 +2135,7 @@ function drawAction(b, id) {
   b.classList.toggle('on', on === true);
   b.classList.toggle('off', on === false);
   b.classList.toggle('waiting', !!a.waiting?.());
+  b.disabled = !!a.disabled?.();
   b.setAttribute('aria-label', a.state());
   b.dataset.tip = a.tip?.() ?? tipOf(a.state());
   if (on !== undefined) b.setAttribute('aria-pressed', String(on));
@@ -2148,6 +2160,19 @@ function toggleVoice() {
   prefs.voice = { ...prefs.voice, enabled: on };
   refreshButtons();
   send({ t: 'prefs', mic: on });
+}
+
+/** 交互对话进行中禁止切换 MCP 模式(世界侧同样拒绝):ask 挂起、聆听中或输入框开着时为真。 */
+function modeSwitchBlocked() {
+  return !!listen.phase || item?.kind === 'input' || (item?.kind === 'ask' && !item.answered);
+}
+
+function toggleMcpMode() {
+  if (modeSwitchBlocked()) return;
+  const mode = prefs.mcpMode === 'dev' ? 'normal' : 'dev';
+  // shown at once; the World's next snapshot confirms it (and corrects it if refused)
+  prefs.mcpMode = mode;
+  send({ t: 'mode', mode });
 }
 
 /* ---------- menu: the run controls as round buttons on Coo's left, the hover buttons in columns on its right ---------- */
