@@ -39,6 +39,7 @@ import { coreFeature } from './advanced/features/core/index.ts';
 import { providersFeature } from './advanced/features/providers/index.ts';
 import { traceFeature } from './advanced/features/trace.ts';
 import { worldsFeature } from './advanced/features/worlds/index.ts';
+import { autoselectPage } from './features/autoselect/index.ts';
 import { chatPage } from './features/chat/index.ts';
 import { usagePage } from './features/cost/index.ts';
 import { dressPage } from './features/dress/index.ts';
@@ -78,6 +79,8 @@ export const ENTRIES: readonly Entry[] = [
   fromFeature(promptsFeature, 'primary', true), fromPage(usagePage), fromPage(chatPage),
   // 模型供应商 keeps the providers page's own name
   fromFeature(providersFeature, 'integrations'),
+  // 自动选择 sits beside 模型供应商 in the same group (advanced mode, like it)
+  { route: autoselectPage.route, label: autoselectPage.label, icon: autoselectPage.icon, basic: false, group: 'integrations', page: autoselectPage },
   fromFeature(traceFeature, 'diagnostics'), fromFeature(coreFeature, 'diagnostics'),
   fromFeature(worldsFeature, 'world-root', true),
 ];

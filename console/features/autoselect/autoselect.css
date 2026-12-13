@@ -1,0 +1,30 @@
+/* 自动选择原型页：行布局、拖动手柄与拖动副本；动效时长与曲线取全局 motion 变量，low 档瞬时。 */
+.autoselect-controls { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 0 14px; }
+.autoselect-threshold { width: 72px; }
+.autoselect-probeline { font-size: 13px; }
+.autoselect-current { font-size: 14px; margin: 0 0 8px; }
+.autoselect-current.is-empty { color: var(--ink-soft); }
+.autoselect-list { position: relative; }
+.autoselect-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-top: 1px solid var(--line); transition: background var(--motion-fast) ease, opacity var(--motion-base) ease; }
+.autoselect-row:first-child { border-top: 0; }
+.autoselect-row:hover { background: var(--surface-hover); }
+.autoselect-row.is-current { box-shadow: inset 3px 0 0 var(--accent); }
+.autoselect-row.is-cooling { opacity: .62; }
+.autoselect-row.is-notjoined { border-top: 1px solid var(--line); justify-content: space-between; }
+.autoselect-grip { flex: none; cursor: grab; touch-action: none; user-select: none; color: var(--ink-dim); padding: 4px 2px; line-height: 1; transition: color var(--motion-fast) ease; }
+.autoselect-grip:hover { color: var(--ink-soft); }
+.autoselect-grip:active { cursor: grabbing; }
+.autoselect-main { min-width: 0; flex: 1; }
+.autoselect-nameline { display: flex; align-items: center; gap: 8px; }
+.autoselect-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.autoselect-subline { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 2px; font-size: 12px; color: var(--ink-dim); }
+.autoselect-count { color: var(--ink-soft); }
+.autoselect-cooldown { color: var(--warn); }
+.autoselect-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.autoselect-hint { margin: 0 0 6px; font-size: 13px; }
+.autoselect-foot { margin: 14px 2px 0; font-size: 12px; line-height: 1.6; }
+.autoselect-list > .autoselect-row.autoselect-drag-copy { position: absolute; left: 0; right: 0; z-index: 20; margin: 0; pointer-events: none; background: var(--sheet); box-shadow: 0 0 0 1px var(--line), 0 14px 30px -14px var(--shadow-strong); transition: none; }
+:where(:root[data-motion="low"]) {
+  .autoselect-row, .autoselect-grip { transition: none; }
+  .autoselect-row:hover { background: none; }
+}
