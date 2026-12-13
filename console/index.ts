@@ -79,7 +79,7 @@ export const ENTRIES: readonly Entry[] = [
   fromFeature(promptsFeature, 'primary', true), fromPage(usagePage), fromPage(chatPage),
   // 模型供应商 keeps the providers page's own name
   fromFeature(providersFeature, 'integrations'),
-  // 自动选择 sits beside 模型供应商 in the same group (advanced mode, like it)
+  // 自动选择 is a second-level entry under 模型供应商 in the rail (see renderNav's modules list), advanced mode like it
   { route: autoselectPage.route, label: autoselectPage.label, icon: autoselectPage.icon, basic: false, group: 'integrations', page: autoselectPage },
   fromFeature(traceFeature, 'diagnostics'), fromFeature(coreFeature, 'diagnostics'),
   fromFeature(worldsFeature, 'world-root', true),
@@ -149,10 +149,12 @@ export function boot(doc: Document = document): Disposable {
       label: p.label || p.id, ...(icon ? { icon } : {}), segments: [PROVIDER_ROUTE, p.id], basic: kind === 'world', pageId: p.id, lamps: p.lamps ?? [],
     }));
     const of = (group: Entry['group']) => entries.filter((e) => e.group === group).map(item);
+    const integrations = entries.filter((e) => e.group === 'integrations');
     const groups: NavGroup[] = [
       { kind: 'primary', label: '', items: of('primary') },
       { kind: 'world-tree', label: R.groupWorlds, items: of('world-root'), modules: pages('world') },
-      { kind: 'framework', label: L.integrations, items: of('integrations') },
+      // 自动选择 rides in the modules list: the rail's indented second level, directly under 模型供应商
+      { kind: 'framework', label: L.integrations, items: integrations.filter((e) => e.route !== autoselectPage.route).map(item), modules: integrations.filter((e) => e.route === autoselectPage.route).map(item) },
       { kind: 'persona', label: L.personaMemory, items: [...pages('persona', 'bot'), ...pages('memory', 'folder-open')] },
       { kind: 'framework', label: L.diagnostics, items: of('diagnostics') },
     ];

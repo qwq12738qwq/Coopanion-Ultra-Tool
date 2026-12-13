@@ -1,14 +1,16 @@
 /**
- * 「自动选择」原型页（真实供应商排序预览）：普通/开发双模式各自维护供应商优先顺序，
- * 当前使用是当前模式列表第一项的只读派生徽标。名单只读消费 `GET /api/providers` 的公开路由
- * （仅名称/模型等展示字段），读取失败或为空时只显示失败/空态说明；
- * 顺序、当前页签与计划阈值仅存本机 localStorage，未接后端，不改变供应商配置。
+ * 「自动选择」：模型供应商下的二级真实供应商排序预览页。普通/开发双模式各自维护供应商优先顺序，
+ * 当前使用是当前模式列表第一项的只读派生徽标（卡片的 is-active 与状态行同源于供应商卡的呈现）。
+ * 名单只读消费 `GET /api/providers` 的公开路由（仅名称/模型/模块标题等展示字段），读取失败或为空时
+ * 只显示失败/空态说明；顺序、当前模式与计划阈值仅存本机 localStorage，未接后端，不改变供应商配置。
+ * 行渲染复用供应商页的 connection-card 卡片类名与结构（见 advanced/features/providers），
+ * 专有控件（手柄、上下移、移除、页签、阈值）只加 autoselect.css 的最小规则。
  */
 import { get } from '../../base/api.ts';
 import { dragList, moveGap, settledBox } from '../../base/drag.ts';
 import { cssEasing, measureReflow, slideFrom } from '../../base/motion.ts';
 import type { Page, PageContext } from '../../base/page.ts';
-import { intro as pageIntro } from '../intro.ts';
+import { pageIntro } from '../../base/ui/page.ts';
 import { cssMs } from 'cortico-world-desktop-pet/web/motion-frames.js';
 import {
   addTo, currentOf, moveBy, parseStored, removeFrom, seedState, serialize, setOrder,
@@ -22,9 +24,10 @@ interface ProviderLite { name: string; model: string | null; moduleTitle?: strin
 
 interface RowRefs {
   el: HTMLElement;
-  nameEl: HTMLElement;
-  badgeSlot: HTMLElement;
-  sub: HTMLElement;
+  nameText: HTMLElement;
+  kindValue: HTMLElement;
+  modelValue: HTMLElement;
+  status: HTMLElement;
   up: HTMLButtonElement;
   down: HTMLButtonElement;
 }
@@ -70,42 +73,48 @@ export function mountAutoSelect(ctx: PageContext): void {
     },
   });
   const controls = ui.h('div', 'autoselect-controls');
-  controls.append(ui.field(S.thresholdLabel, thresholdInput), modes.el);
+  controls.append(modes.el, ui.field(S.thresholdLabel, thresholdInput));
+  intro.append(controls);
 
-  const orderSheet = ui.sheet({ title: S.orderTitle(S.modeNormal) });
-  const orderTitle = orderSheet.el.querySelector('h3')!;
-  const currentLine = ui.h('div', 'autoselect-current');
-  currentLine.setAttribute('role', 'status');
-  const listEl = ui.h('div', 'autoselect-list');
+  const orderSection = ui.section(S.orderTitle(S.modeNormal), S.loading);
+  const orderHeading = orderSection.querySelector('h4')!;
+  const orderDesc = orderSection.querySelector('.sectiondesc')!;
+  const listEl = ui.h('div', 'connection-cards');
   const emptyEl = ui.placeholder(S.loading);
   listEl.append(emptyEl);
-  orderSheet.body.append(currentLine, listEl);
 
-  const notJoinedSheet = ui.sheet({ title: S.notJoinedTitle });
-  const notJoinedHint = ui.h('p', 'muted autoselect-hint', S.notJoinedHint);
-  const notJoinedEl = ui.h('div', 'autoselect-notjoined');
-  notJoinedSheet.body.append(notJoinedHint, notJoinedEl);
+  const notJoinedSection = ui.section(S.notJoinedTitle, S.notJoinedHint);
+  const notJoinedEl = ui.h('div', 'connection-cards');
 
   const foot = ui.h('p', 'muted autoselect-foot', S.footnote(STORAGE_KEY));
 
-  root.append(intro, noticeLine, controls, orderSheet.el, notJoinedSheet.el, foot);
+  root.append(intro, noticeLine, orderSection, listEl, notJoinedSection, notJoinedEl, foot);
 
   const rows = new Map<string, RowRefs>();
   const rowEls = (): HTMLElement[] =>
-    [...listEl.querySelectorAll<HTMLElement>(':scope > .autoselect-row:not(.autoselect-drag-copy)')];
+    [...listEl.querySelectorAll<HTMLElement>(':scope > .connection-card:not(.connection-drag-copy)')];
+
+  /** The providers page's fact cell: a kv box whose label is the key as written there. */
+  const fact = (parent: HTMLElement, cls: string, label: string): HTMLElement => {
+    const box = ui.h('span', `kv kv-${cls}`);
+    const value = ui.h('span', 'kv-v');
+    box.append(ui.h('span', 'kv-k', label), value);
+    parent.append(box);
+    return value;
+  };
 
   function createRow(name: string): RowRefs {
-    const el = ui.h('div', 'autoselect-row');
+    const el = ui.h('article', 'connection-card');
     el.dataset.name = name;
     const grip = ui.h('span', 'autoselect-grip', '⠿');
     grip.title = S.dragReorder;
-    const main = ui.h('div', 'autoselect-main');
-    const nameLine = ui.h('div', 'autoselect-nameline');
-    const nameEl = ui.h('span', 'autoselect-name', name);
-    const badgeSlot = ui.h('span', 'autoselect-badge');
-    nameLine.append(nameEl, badgeSlot);
-    const sub = ui.h('div', 'autoselect-sub');
-    main.append(nameLine, sub);
+    const nameText = ui.h('span', null, name);
+    const title = ui.h('div', 'connection-name');
+    title.append(grip, nameText);
+    const facts = ui.h('div', 'connection-facts');
+    const kindValue = fact(facts, 'kind', 'kind');
+    const modelValue = fact(facts, 'model', 'model');
+    const status = ui.h('div', 'connection-status');
 
     const up = ui.button('↑', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, -1); save(); paint(); } });
     up.setAttribute('aria-label', S.moveUp);
@@ -117,8 +126,8 @@ export function mountAutoSelect(ctx: PageContext): void {
     remove.title = S.removeTitle;
     const actions = ui.h('div', 'autoselect-actions');
     actions.append(up, down, remove);
-    el.append(grip, main, actions);
-    return { el, nameEl, badgeSlot, sub, up, down };
+    el.append(title, facts, status, actions);
+    return { el, nameText, kindValue, modelValue, status, up, down };
   }
 
   function paint(animate = true): void {
@@ -128,14 +137,12 @@ export function mountAutoSelect(ctx: PageContext): void {
     const m = st.modes[mode];
     const current = currentOf(st, mode);
     const modeLabel = mode === 'normal' ? S.modeNormal : S.modeDev;
-    orderTitle.textContent = S.orderTitle(modeLabel);
+    orderHeading.textContent = S.orderTitle(modeLabel);
+    orderDesc.textContent = current ? S.usingNow(current) : S.emptyList;
     if (modes.value !== mode) modes.setValue(mode);
     if (doc.activeElement !== thresholdInput) thresholdInput.value = String(st.threshold);
 
-    currentLine.textContent = current ? S.usingNow(current) : S.emptyList;
-    currentLine.classList.toggle('is-empty', !current);
-
-    const reflow = animate ? measureReflow(listEl, ':scope > .autoselect-row', (el) => el.classList.contains('autoselect-drag-copy') ? undefined : el.dataset.name) : null;
+    const reflow = animate ? measureReflow(listEl, ':scope > .connection-card', (el) => el.classList.contains('connection-drag-copy') ? undefined : el.dataset.name) : null;
     const wanted = new Set(m.order);
     for (const [name, refs] of rows) if (!wanted.has(name)) { refs.el.remove(); rows.delete(name); }
     emptyEl.remove();
@@ -144,10 +151,13 @@ export function mountAutoSelect(ctx: PageContext): void {
       if (!refs) { refs = createRow(name); rows.set(name, refs); }
       listEl.append(refs.el);
       const entry = catalog.get(name);
-      refs.nameEl.textContent = name;
-      refs.sub.textContent = entry?.model ?? entry?.moduleTitle ?? '';
-      refs.badgeSlot.replaceChildren(...(current === name ? [ui.pill(S.inUse, 'on')] : []));
-      refs.el.classList.toggle('is-current', current === name);
+      refs.nameText.textContent = name;
+      refs.kindValue.textContent = entry?.moduleTitle ?? '—';
+      refs.modelValue.textContent = entry?.model ?? '—';
+      const active = current === name;
+      refs.status.dataset.tone = active ? 'active' : '';
+      refs.status.textContent = active ? `● ${S.inUse}` : '';
+      refs.el.classList.toggle('is-active', active);
       refs.up.disabled = i === 0;
       refs.down.disabled = i === m.order.length - 1;
     });
@@ -165,30 +175,34 @@ export function mountAutoSelect(ctx: PageContext): void {
     } else {
       for (const name of notJoined) {
         const entry = catalog.get(name);
-        const row = ui.h('div', 'autoselect-row is-notjoined');
-        const main = ui.h('div', 'autoselect-main');
-        const subLine = ui.h('div', 'autoselect-subline');
-        subLine.append(ui.h('span', 'autoselect-sub', entry?.model ?? entry?.moduleTitle ?? ''));
-        main.append(ui.h('div', 'autoselect-nameline', name), subLine);
+        const el = ui.h('article', 'connection-card');
+        const title = ui.h('div', 'connection-name', name);
+        title.title = name;
+        const facts = ui.h('div', 'connection-facts');
+        fact(facts, 'kind', 'kind').textContent = entry?.moduleTitle ?? '—';
+        fact(facts, 'model', 'model').textContent = entry?.model ?? '—';
+        const status = ui.h('div', 'connection-status');
         const add = ui.button(S.add, {
           size: 'sm',
           onClick: () => { if (!state) return; addTo(state, state.mode, name); save(); paint(); },
         });
-        row.append(main, add);
-        notJoinedEl.append(row);
+        const actions = ui.h('div', 'autoselect-actions');
+        actions.append(add);
+        el.append(title, facts, status, actions);
+        notJoinedEl.append(el);
       }
     }
     reflow?.play();
   }
 
-  // Dragging by the grip reorders the list (console/base/drag.ts, as on the providers page);
-  // the reordered rows are reflowed on drop, and the up/down buttons mirror it for keyboards.
+  // Dragging by the grip reorders the cards (console/base/drag.ts, as on the providers page,
+  // which drags whole cards; here only the grip lifts one); the up/down buttons mirror it for keyboards.
   let dragged: HTMLElement | null = null;
   let beforeNames: string[] = [];
   dragList(listEl, {
     pick(target) {
       const grip = target.closest('.autoselect-grip');
-      return grip ? grip.closest<HTMLElement>('.autoselect-row') : null;
+      return grip ? grip.closest<HTMLElement>('.connection-card') : null;
     },
     lifted(el) { dragged = el; beforeNames = state ? [...state.modes[state.mode].order] : []; },
     locate(y) {
@@ -225,7 +239,7 @@ export function mountAutoSelect(ctx: PageContext): void {
     },
     layer: listEl,
     scroller: listEl,
-    copyClass: 'autoselect-drag-copy',
+    copyClass: 'connection-drag-copy',
   }, signal);
 
   void (async (): Promise<void> => {
