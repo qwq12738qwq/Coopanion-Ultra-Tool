@@ -199,8 +199,8 @@ export function lastUserInstruction(snapshot: readonly ContextRecord[]): string 
 
 /** 纯表达动作不计入干活:回个表情、安静控制本身就是社交回应,不必另行汇报。 */
 const EXPRESSION_ONLY = new Set(['pet_act', 'pet_quiet']);
-/** 交接笔记保留份数:每次交接后删掉更旧的,免得目录无限长下去。 */
-const HANDOFF_KEEP = 3;
+/** 交接笔记保留份数:只留最近 500 份,更旧的删掉;旧笔记不影响续接,500 只是防目录无限长的保险上限。 */
+const HANDOFF_KEEP = 500;
 /** 交接冷却(毫秒):刚交接完的窗口里批末不重复判压,免得笔记回灌立刻再触发交接刷出空笔记。 */
 const HANDOFF_COOLDOWN_MS = 120_000;
 /** 同一串批次里最多追问几次汇报;超过就放行,防模型与门槛互相烧轮次。 */
@@ -527,7 +527,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       return result;
     }
 
-    /** 删掉更旧的交接笔记,只留最近 HANDOFF_KEEP 份;失败只记 warn,不影响交接本身。 */
+    /** 修剪交接笔记:只留最近 500 份(HANDOFF_KEEP),更旧的删掉;失败只记 warn,不影响交接本身。 */
     private pruneHandoffs(): void {
       try {
         const dir = join(this.memoryDir, 'handoffs');

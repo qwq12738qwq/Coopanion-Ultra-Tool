@@ -319,11 +319,33 @@ describe('handoff 后注入用户最后一句要求', () => {
     expect(injected.some((t) => t.includes('last request before the clear'))).toBe(false);
   });
 
-  it('交接后只保留最近 3 份交接笔记,刚写的那份在内', async () => {
+  it('交接笔记超过保留数只删最旧的:501 份旧档加新档恰留最近 500 份', async () => {
     const { dir, p } = persona();
     const handoffs = join(dir, 'handoffs');
     mkdirSync(handoffs, { recursive: true });
-    for (let k = 1; k <= 12; k++) {
+    for (let k = 1; k <= 501; k++) {
+      const file = join(handoffs, `old-${String(k).padStart(3, '0')}.md`);
+      writeFileSync(file, `note ${k}`);
+      const when = new Date(Date.UTC(2026, 0, 1, 0, k, 0));
+      utimesSync(file, when, when);
+    }
+    attachFake(p, []);
+    await p.onHandoff([], { hardTokens: null });
+    const names = readdirSync(handoffs);
+    expect(names).toHaveLength(500);
+    const fresh = (p as unknown as { lastHandoffFile: string }).lastHandoffFile.split('/').pop();
+    expect(names).toContain(fresh);
+    expect(existsSync(join(handoffs, 'old-001.md'))).toBe(false);
+    expect(existsSync(join(handoffs, 'old-002.md'))).toBe(false);
+    expect(existsSync(join(handoffs, 'old-003.md'))).toBe(true);
+    expect(existsSync(join(handoffs, 'old-501.md'))).toBe(true);
+  });
+
+  it('保留数以下不删任何交接笔记', async () => {
+    const { dir, p } = persona();
+    const handoffs = join(dir, 'handoffs');
+    mkdirSync(handoffs, { recursive: true });
+    for (let k = 1; k <= 3; k++) {
       const file = join(handoffs, `old-${String(k).padStart(2, '0')}.md`);
       writeFileSync(file, `note ${k}`);
       const when = new Date(Date.UTC(2026, 0, k, 12, 0, 0));
@@ -331,14 +353,8 @@ describe('handoff 后注入用户最后一句要求', () => {
     }
     attachFake(p, []);
     await p.onHandoff([], { hardTokens: null });
-    const names = readdirSync(handoffs);
-    expect(names).toHaveLength(3);
-    const fresh = (p as unknown as { lastHandoffFile: string }).lastHandoffFile.split('/').pop();
-    expect(names).toContain(fresh);
-    expect(existsSync(join(handoffs, 'old-01.md'))).toBe(false);
-    expect(existsSync(join(handoffs, 'old-10.md'))).toBe(false);
-    expect(existsSync(join(handoffs, 'old-11.md'))).toBe(true);
-    expect(existsSync(join(handoffs, 'old-12.md'))).toBe(true);
+    expect(readdirSync(handoffs)).toHaveLength(4);
+    for (const name of ['old-01.md', 'old-02.md', 'old-03.md']) expect(existsSync(join(handoffs, name))).toBe(true);
   });
 
   it('刚交接完的冷却期内批末不再走压力裁量,冷却后恢复', async () => {
