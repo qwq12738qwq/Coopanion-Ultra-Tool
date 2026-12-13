@@ -27,6 +27,8 @@ const KILL_GRACE_MS = 2000;
 const LIST_PAGES_MAX = 64;
 /** Kept stderr lines: enough for a module's path, the error line and a frame or two around it. */
 export const STDERR_KEEP_LINES = 20;
+/** Kept non-JSON stdout lines: the words a server wrongly wrote to the protocol stream, for the failure receipt. */
+export const STDOUT_KEEP_LINES = 10;
 /** Bytes of the kept stderr lines; a server that logs one huge line still leaves a readable tail. */
 export const STDERR_KEEP_BYTES = 4096;
 /** Characters of a single stderr line kept; the rest of that line is cut with an ellipsis. */
@@ -108,10 +110,13 @@ export class McpConnection {
   /** Set when the command itself could not run, which is not an exit of a started process. */
   private spawnError: string | null = null;
   /** The child's stderr lines still kept, oldest first, and how many bytes of them. */
-  private readonly stderrLines: string[] = [];
-  private stderrBytes = 0;
+  private readonly stderrRing = { lines: [] as string[], bytes: 0 };
+  /** Non-JSON stdout lines still kept (protocol-stream pollution), oldest first, and their bytes. */
+  private readonly stdoutRing = { lines: [] as string[], bytes: 0 };
   /** Resolves when the child's stderr reaches EOF; null before the child is spawned. */
   private stderrDrained: Promise<void> | null = null;
+  /** Resolves when the child's stdout reaches EOF; null before the child is spawned. */
+  private stdoutDrained: Promise<void> | null = null;
   private closing = false;
 
   constructor(private readonly opts: McpConnectionOptions) {}
@@ -132,7 +137,12 @@ export class McpConnection {
 
   /** The last lines the child wrote to stderr, blank lines dropped; empty when it wrote none. */
   get stderrTail(): string {
-    return this.stderrLines.join('\n');
+    return this.stderrRing.lines.join('\n');
+  }
+
+  /** Non-JSON lines the child wrote to stdout (protocol-stream pollution); empty when it wrote none. */
+  get stdoutTail(): string {
+    return this.stdoutRing.lines.join('\n');
   }
 
   /**
@@ -163,12 +173,13 @@ export class McpConnection {
     });
     child.on('exit', (code, signal) => this.died(signal ? `killed by ${signal}` : `exited with code ${code ?? 'unknown'}`));
     this.lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    this.stdoutDrained = new Promise((resolve) => this.lines!.on('close', resolve));
     this.lines.on('line', (line) => this.onLine(line));
     const errLines = createInterface({ input: child.stderr, crlfDelay: Infinity });
     this.stderrDrained = new Promise((resolve) => errLines.on('close', resolve));
     errLines.on('line', (line) => {
       if (!line.trim()) return;
-      this.keepStderrLine(line);
+      this.keepLine(this.stderrRing, STDERR_KEEP_LINES, line);
       this.opts.log.warn(line);
     });
     const init = await this.request('initialize', {
@@ -253,10 +264,13 @@ export class McpConnection {
     try {
       message = JSON.parse(text);
     } catch {
-      this.opts.log.warn('MCP server wrote a line that is not JSON');
+      // 混进协议流的文本原样进尾巴:服务把报错/调试打到 stdout 时,回执靠它说清是哪行。
+      this.keepLine(this.stdoutRing, STDOUT_KEEP_LINES, text);
+      this.opts.log.warn(`MCP server wrote a line that is not JSON: ${text.slice(0, 200)}`);
       return;
     }
     if (!message || typeof message !== 'object') {
+      this.keepLine(this.stdoutRing, STDOUT_KEEP_LINES, text);
       this.opts.log.warn('MCP server wrote a JSON value that is not an object');
       return;
     }
@@ -286,13 +300,13 @@ export class McpConnection {
     call.resolve(result && typeof result === 'object' ? (result as Record<string, unknown>) : {});
   }
 
-  /** Keeps one stderr line in the tail: newest last, at most `STDERR_KEEP_LINES` and `STDERR_KEEP_BYTES`. */
-  private keepStderrLine(line: string): void {
+  /** Keeps one line in a tail ring: newest last, at most `maxLines` lines and `STDERR_KEEP_BYTES` bytes. */
+  private keepLine(ring: { lines: string[]; bytes: number }, maxLines: number, line: string): void {
     const text = line.length > STDERR_LINE_MAX ? `${line.slice(0, STDERR_LINE_MAX)}…` : line;
-    this.stderrLines.push(text);
-    this.stderrBytes += Buffer.byteLength(text);
-    while (this.stderrLines.length > STDERR_KEEP_LINES || (this.stderrBytes > STDERR_KEEP_BYTES && this.stderrLines.length > 1)) {
-      this.stderrBytes -= Buffer.byteLength(this.stderrLines.shift()!);
+    ring.lines.push(text);
+    ring.bytes += Buffer.byteLength(text);
+    while (ring.lines.length > maxLines || (ring.bytes > STDERR_KEEP_BYTES && ring.lines.length > 1)) {
+      ring.bytes -= Buffer.byteLength(ring.lines.shift()!);
     }
   }
 
@@ -301,13 +315,14 @@ export class McpConnection {
    * carries the last thing it wrote. A child that is still running settles at once.
    */
   async settled(): Promise<void> {
-    // the exit and the last stderr lines can land in either order; one turn of the loop sorts it out
+    // the exit and the last stderr/stdout lines can land in either order; one turn of the loop sorts it out
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (this.exitReasonValue === null || !this.stderrDrained) return;
+    const drained = Promise.all([this.stderrDrained, this.stdoutDrained].filter((p): p is Promise<void> => p !== null));
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
-        this.stderrDrained,
+        drained,
         new Promise<void>((resolve) => {
           timer = setTimeout(resolve, STDERR_DRAIN_MS);
         }),

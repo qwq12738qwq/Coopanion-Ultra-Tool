@@ -124,8 +124,30 @@ describe('MCP 启动失败的回执', () => {
     const registry = makeRegistry();
     const reason = await failedReceipt(registry, record('noisy', process.execPath, [file]));
     expect(reason).toMatch(/exited with code 2/);
-    expect(reason.split('\n').filter((line) => line.startsWith('noise ')).length).toBeLessThanOrEqual(5);
+    expect(reason.split('\n').filter((line) => line.startsWith('noise ')).length).toBeLessThanOrEqual(10);
     expect(reason).toMatch(/noise 199/);
+  });
+
+  it('错误打到 stdout 混进协议流：回执带上那些行原文,不只说没写回来', async () => {
+    const dir = tempDir();
+    const file = join(dir, 'loud.mjs');
+    writeFileSync(file, 'console.log("Error: missing API_TOKEN in env");\nconsole.log("starting server...");\nsetInterval(() => {}, 1000);\n');
+    const registry = makeRegistry({ timeoutMs: 500 });
+    const reason = await failedReceipt(registry, record('loud', process.execPath, [file]));
+    expect(reason).toMatch(/no answer to `initialize` within 500 ms/);
+    expect(reason).toMatch(/missing API_TOKEN in env/);
+    expect(reason).toMatch(/stdout/);
+  });
+
+  it('被信号杀掉：回执说被信号终止(不是退出码),并带 stderr 尾部', async () => {
+    const dir = tempDir();
+    const file = join(dir, 'sig.mjs');
+    writeFileSync(file, 'console.error("dying now");\nprocess.kill(process.pid, "SIGTERM");\n');
+    const registry = makeRegistry();
+    const reason = await failedReceipt(registry, record('sig', process.execPath, [file]));
+    expect(reason).toMatch(/SIGTERM/);
+    expect(reason).toMatch(/dying now/);
+    expect(reason).not.toMatch(/it killed by/);
   });
 });
 

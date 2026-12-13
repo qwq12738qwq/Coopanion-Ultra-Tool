@@ -21,7 +21,7 @@ export const RESTART_DELAYS_MS = [1000, 2000, 4000] as const;
 const STABLE_MS = 10_000;
 
 /** Lines of the kept stderr a receipt carries, around the line that names the error. */
-export const RECEIPT_STDERR_LINES = 5;
+export const RECEIPT_STDERR_LINES = 10;
 
 /** What a service needs besides its record: its log area and the store its secrets are read from. */
 export interface McpServiceOptions {
@@ -204,15 +204,17 @@ export class McpService {
       summary: `the server crashed while it was running: ${connection.exitReason ?? reason}`,
       hint: 'It worked for a while and then stopped; the stderr lines below are what it printed before it went.',
       stderr: connection.stderrTail,
+      ...(connection.stdoutTail ? { stdout: connection.stdoutTail } : {}),
     };
     this.failureValue = failure;
     this.errorValue = summarizeFailure(failure);
-    // stderr lines the child wrote just before dying may still be in flight
+    // stderr/stdout lines the child wrote just before dying may still be in flight
     void connection.settled().then(() => {
       if (this.failureValue !== failure) return;
       const stderr = connection.stderrTail;
-      if (stderr === failure.stderr) return;
-      this.failureValue = { ...failure, stderr };
+      const stdout = connection.stdoutTail || undefined;
+      if (stderr === failure.stderr && stdout === failure.stdout) return;
+      this.failureValue = { ...failure, stderr, ...(stdout ? { stdout } : {}) };
       this.errorValue = summarizeFailure(this.failureValue);
     });
     this.opts.onChange?.();
@@ -312,23 +314,29 @@ interface FailureContext {
 function failureOf(err: unknown, ctx: FailureContext, connection: McpConnection): McpFailure {
   const { step, alive, exited } = ctx;
   const stderr = connection.stderrTail;
+  const stdout = connection.stdoutTail || undefined;
+  const extra = stdout ? { stdout } : {};
+  // stderr names the cause first; a server that printed its error to stdout is read second.
+  const diagnoseAny = (): string | null => diagnose(stderr) ?? (stdout ? diagnose(stdout) : null);
   if (connection.neverRan) {
     return {
       step: 'spawn',
       summary: exited ?? message(err),
       hint: 'Check that the command exists and is spelled the way a shell would take it.',
       stderr,
+      ...extra,
     };
   }
   if (err instanceof McpTimeoutError) {
     const waited = `no answer to \`${err.method}\` within ${err.ms} ms`;
     if (!alive) {
-      const diagnosis = diagnose(stderr);
+      const diagnosis = diagnoseAny();
       return {
         step,
         summary: `${waited}: the process had already exited (${exited ?? 'unknown'}).`,
         ...(diagnosis ? { diagnosis } : {}),
         stderr,
+        ...extra,
       };
     }
     return {
@@ -336,20 +344,23 @@ function failureOf(err: unknown, ctx: FailureContext, connection: McpConnection)
       summary: `${waited}: the process is still running but wrote nothing back.`,
       hint: 'Does every request get a response written to stdout? A server reads one JSON object per line from stdin and answers each request id on stdout.',
       stderr,
+      ...extra,
     };
   }
   if (err instanceof McpAbortedError) {
-    return { step, summary: 'the start was interrupted before the server answered', stderr };
+    return { step, summary: 'the start was interrupted before the server answered', stderr, ...extra };
   }
   if (err instanceof McpExitedError) {
     // the child died under the request: its exit and whatever it last wrote are the whole story
-    const diagnosis = diagnose(stderr);
+    const diagnosis = diagnoseAny();
+    const gone = exited?.startsWith('killed by') ? `it was ${exited}` : `it ${exited ?? err.reason}`;
     return {
       step,
-      summary: `the process is gone: it ${exited ?? err.reason} ${stepWords(step)}.`,
+      summary: `the process is gone: ${gone} ${stepWords(step)}.`,
       ...(diagnosis ? { diagnosis } : {}),
       hint: 'Check the stderr lines below: they are what the command printed before it stopped.',
       stderr,
+      ...extra,
     };
   }
   if (err instanceof McpRpcError) {
@@ -357,9 +368,10 @@ function failureOf(err: unknown, ctx: FailureContext, connection: McpConnection)
       step,
       summary: `${stepWords(step)}, the server answered with a JSON-RPC error: ${err.message}`,
       stderr,
+      ...extra,
     };
   }
-  return { step, summary: `${stepWords(step)}, the connection failed: ${message(err)}`, stderr };
+  return { step, summary: `${stepWords(step)}, the connection failed: ${message(err)}`, stderr, ...extra };
 }
 
 /**
@@ -373,6 +385,10 @@ export function describeFailure(failure: McpFailure): string {
   if (failure.hint) lines.push(failure.hint);
   const kept = failure.stderr ? stderrWindow(failure.stderr) : [];
   lines.push(kept.length ? `stderr (${kept.length} line${kept.length === 1 ? '' : 's'}):\n${kept.join('\n')}` : 'stderr: nothing was written');
+  if (failure.stdout) {
+    const keptOut = stderrWindow(failure.stdout);
+    lines.push(`stdout (not JSON-RPC; the server wrote these to stdout instead, ${keptOut.length} line${keptOut.length === 1 ? '' : 's'}):\n${keptOut.join('\n')}`);
+  }
   return lines.join('\n');
 }
 

@@ -51,6 +51,8 @@ export interface McpFailure {
   hint?: string;
   /** 保留的最后几行 stderr，旧的在前；一行都没有时为空串。 */
   stderr: string;
+  /** 混进协议流的非 JSON stdout 行尾巴(服务把话写到 stdout 时);没有时省略。 */
+  stdout?: string;
 }
 
 /** MCP 的工具注解；只读与破坏性两项决定 World 标签。 */
