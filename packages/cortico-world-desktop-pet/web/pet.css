@@ -573,6 +573,12 @@ body.desk .floor{display:none}
    see-through; the voice switch is also muted while the recognizer is not ready, and its hover button lit while hearing */
 .tool.off{color:var(--muted); background:color-mix(in srgb, #9AA0A8 28%, var(--surface)); opacity:.75}
 .tool[disabled]{opacity:.35; pointer-events:none}
+/* the MCP mode switch at rest: plain and clickable in normal mode, lit in dev (as .tool.live); only a true disable dims it */
+.tool[data-action="mcpMode"].off{color:var(--text); background:var(--sheen), var(--glass); opacity:1}
+.tool[data-action="mcpMode"].off:not(:hover){border-color:var(--skin-ink)}
+.tool[data-action="mcpMode"].off:hover{color:var(--skin-eye); border-color:var(--skin-eye)}
+.tool[data-action="mcpMode"].on{color:var(--skin-eye); border-color:var(--skin-eye)}
+.tool[data-action="mcpMode"].off[disabled]{opacity:.35}
 .tool.off:not(:hover){border-color:color-mix(in srgb, #9AA0A8 70%, var(--surface))}
 /* not ready yet: muted, at the same line weight (a faded icon reads as a thinner one) */
 .tool.waiting{color:var(--muted)}

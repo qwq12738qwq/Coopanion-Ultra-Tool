@@ -2162,6 +2162,8 @@ function toggleVoice() {
   send({ t: 'prefs', mic: on });
 }
 
+/** 上次绘制时模式钮的禁用态;与当前值不同即已在 tick() 里重绘,不必等下一次 hover 或 prefs 帧。 */
+let modeBlockedDrawn = null;
 /** 交互对话进行中禁止切换 MCP 模式(世界侧同样拒绝):ask 挂起、聆听中或输入框开着时为真。 */
 function modeSwitchBlocked() {
   return !!listen.phase || item?.kind === 'input' || (item?.kind === 'ask' && !item.answered);
@@ -3359,6 +3361,9 @@ function tick(steps) {
       stepLines();
       stepStatus();
       stepSatellites(dt);
+      const modeBlockedNow = modeSwitchBlocked();
+      if (modeBlockedDrawn !== null && modeBlockedNow !== modeBlockedDrawn) refreshButtons();
+      modeBlockedDrawn = modeBlockedNow;
       const optionCount = item?.kind === 'ask' && !item.confirm && item.optsShown && !item.answered ? item.options.length : 0;
       setBody({ dialogOpen: !!item || !!listen.phase, optionCount, still: !menu.hidden });
       if (drawnScale.step(dt)) body?.set({ bounds: bounds() });
