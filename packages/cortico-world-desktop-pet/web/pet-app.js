@@ -10,7 +10,7 @@
  * Colors follow the World's `theme` through `data-theme` on the root element, and text the app
  * language (i18n.js): the one stamped on the page, then the one the World's prefs carry.
  */
-import { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, linked, previewFit, shrinkToBox, tailAt, tailLine } from './ui.js';
+import { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, linked, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine } from './ui.js';
 import { language, t, useLanguage } from './i18n.js';
 import { createSfx } from './sound.js';
 import { createSpeech, textSteps } from './speech.js';
@@ -1975,7 +1975,12 @@ function placeSatellites() {
     el.style.left = f(left) + 'px';
     el.style.top = f(top) + 'px';
     el.style.bottom = 'auto';
-    el.style.setProperty('--tail', f(tailAt(bw, (at()?.bubble.x ?? (r.left + r.right) / 2) - left, prefs.bubbleSize)) + 'px');
+    // 卫星坐在主气泡旁而非头部正上方,头部锚点几乎总在卫星横向范围之外,直接套 tailAt 只会把尾巴
+    // 钉在 TAIL_EDGE 的角落极限。卫星的落点改为距底边两侧至少四分之一宽(尾巴仍在直边上),锚点在
+    // 范围内时与主气泡 place() 同式;锚点在范围外时落点停在朝向锚点的一侧四分之一处。
+    const inset = Math.min(bw / 2, Math.max(TAIL_EDGE * prefs.bubbleSize, bw / 4));
+    const headRel = (at()?.bubble.x ?? (r.left + r.right) / 2) - left;
+    el.style.setProperty('--tail', f(tailAt(bw, clamp(headRel, inset, bw - inset), prefs.bubbleSize)) + 'px');
   }
 }
 

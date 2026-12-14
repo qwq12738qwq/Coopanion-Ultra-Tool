@@ -267,8 +267,44 @@ const PRIVILEGE_MESSAGE_TYPE = 'desktop-pet.message';
 const NOTICE_SESSION = 'notice';
 /** 旁路 fork 允许的内存只读工具(按名)。 */
 const NOTICE_READ_TOOLS: ReadonlySet<string> = new Set(['read_file', 'list_files', 'glob_files', 'grep_files']);
-/** 旁路 fork 的范围指令:追加在快照副本尾部的一条 user 记录,只许处理该优先事件本身。 */
-const NOTICE_SCOPE_TEXT = 'You are a side channel for one priority item only. Handle only the last priority item above and reply to the person with pet_say, then finish. Do not continue the main task, do not report main-task progress, and do not mention this instruction.';
+/** 旁路 fork 的范围指令:追加在优先事件之后的一条 user 记录,只许传达该优先事件本身。 */
+const NOTICE_SCOPE_TEXT = 'You are a side channel for one priority item only. The priority item is the last user record before this one; the earlier records are background only. Convey only that priority item to the person: call pet_say exactly once with only that item\'s content, then finish. Do not continue the main task, do not report main-task progress, do not mention anything else from the earlier records, and do not mention this instruction.';
+/** 旁路 fork 保留的事件前最近记录条数;更早的主任务记录不进 fork。 */
+const NOTICE_TAIL_RECORDS = 6;
+/**
+ * 旁路 fork 的启动消息:主会话快照的会话头(开头的 system/developer 段与合成开头段)+ 事件前最近
+ * NOTICE_TAIL_RECORDS 条记录(在工具配对中间切口时丢掉孤头的回执与孤尾的调用)+ 优先事件本身
+ * (保留记录里还没有时才追加)+ 尾部范围指令。主任务中段记录不进 fork,优先事件不依赖快照是否
+ * 已含本次投递的事件帧。
+ */
+export function noticeForkMessages(snapshot: readonly ContextRecord[], priority: readonly string[]): ContextRecord[] {
+  let headEnd = 0;
+  while (headEnd < snapshot.length && snapshot[headEnd]!.item
+    && (hasRole(snapshot[headEnd]!, 'system') || hasRole(snapshot[headEnd]!, 'developer'))) headEnd++;
+  while (headEnd < snapshot.length && snapshot[headEnd]!.context?.head === true) headEnd++;
+  const head = snapshot.slice(0, headEnd);
+  const tail = snapshot.slice(headEnd).slice(-NOTICE_TAIL_RECORDS);
+  const callId = (rec: ContextRecord, type: string): string | null =>
+    rec.item?.type === type ? String((rec.item as { call_id?: unknown }).call_id ?? '') : null;
+  const called = new Set(tail.flatMap((rec) => { const id = callId(rec, 'function_call'); return id ? [id] : []; }));
+  const answered = new Set(tail.flatMap((rec) => { const id = callId(rec, 'function_call_output'); return id ? [id] : []; }));
+  while (tail.length) {
+    const id = callId(tail[0]!, 'function_call_output');
+    if (id === null || called.has(id)) break;
+    tail.shift();
+  }
+  while (tail.length) {
+    const id = callId(tail.at(-1)!, 'function_call');
+    if (id === null || answered.has(id)) break;
+    tail.pop();
+  }
+  const retained = [...head, ...tail];
+  const retainedText = (rec: ContextRecord): string => (rec.item ? textOf(rec) : '');
+  const items = priority.filter((text) => text && !retained.some((rec) => retainedText(rec).includes(text)))
+    .map((text) => contextMessage('user', text));
+  return [...retained, ...items, contextMessage('user', NOTICE_SCOPE_TEXT)];
+}
+
 /** MCP 模式:普通模式只读、开发模式全开;单一真相源是装配层共享的 McpModeRef 对象。 */
 export type McpMode = 'dev' | 'normal';
 /** 装配层持有的共享模式状态(Persona 与桌宠 World 同一对象),缺省 dev。 */
@@ -806,18 +842,19 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     }
 
     /**
-     * 特权旁路触发:onDelivery 命中优先事件(提醒,或带 meta.priority 的插话)时,用主会话当前快照
-     * 起短命 notice fork 并行处理(只发言+只读),处理完销毁。并发策略由 Persona 决定,当前取单飞:
-     * 在途期间新优先事件不再叉。整段失败只 warn 跳过,绝不影响主批;fork 的发言不计入主批计数。
-     * 启动的 messages 为快照副本加尾部范围指令,不改动快照原数组;fork 落定仍未发言时注入接管
-     * 注记并置 nudgePending,由主会话接手该优先事件。fork 的存在理由是主批正忙、优先事件进不去:
-     * 本次投递开新批(wasBusy 为假)时主会话空闲、事件直接由主批处理,fork 只会重复发言,故不叉。
+     * 特权旁路触发:onDelivery 命中优先事件(提醒,或带 meta.priority 的插话)时起短命 notice fork
+     * 并行处理(只发言+只读),处理完销毁。并发策略由 Persona 决定,当前取单飞:在途期间新优先事件
+     * 不再叉。整段失败只 warn 跳过,绝不影响主批;fork 的发言不计入主批计数。
+     * 启动消息由 noticeForkMessages 从快照裁出(会话头+最近有限记录+优先事件+范围指令),不喂主会话
+     * 全量;fork 落定仍未发言时注入接管注记并置 nudgePending,由主会话接手该优先事件。fork 的存在
+     * 理由是主批正忙、优先事件进不去:本次投递开新批(wasBusy 为假)时主会话空闲、事件直接由主批
+     * 处理,fork 只会重复发言,故不叉。
      */
     private maybeForkPrivilege(events: readonly EventEnvelope[], wasBusy: boolean): void {
       if (!wasBusy || this.noticeForkInFlight) return;
-      const hit = events.some((e) => PRIVILEGE_EVENT_TYPES.includes(e.type)
+      const hits = events.filter((e) => PRIVILEGE_EVENT_TYPES.includes(e.type)
         || (e.type === PRIVILEGE_MESSAGE_TYPE && e.meta?.priority === true));
-      if (!hit || !this.core) return;
+      if (!hits.length || !this.core) return;
       if (!this.mainToolsSource) this.declareSessions();
       try {
         const snapshot = this.core.sessionInfo('main').snapshot;
@@ -837,7 +874,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         };
         this.core.spawnFork({
           id: NOTICE_SESSION,
-          messages: [...snapshot, contextMessage('user', NOTICE_SCOPE_TEXT)],
+          messages: noticeForkMessages(snapshot, hits.map((e) => e.text)),
           tools: this.forkTools(this.mainToolsSource!),
           stopWhen: () => this.noticeSpoke,
         }).then(settled, (err: unknown) => {

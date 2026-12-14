@@ -925,24 +925,72 @@ describe('特权旁路 fork', () => {
     for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read']) expect(names).not.toContain(name);
   });
 
-  it('提醒事件 → 起 notice fork(快照副本尾加范围指令、过滤工具)并注入旁路注记', () => {
+  it('提醒事件 → notice fork 消息只含会话头、最近有限记录、优先事件与尾部范围指令', () => {
     const f = forkPersona();
+    type Rec = { version: number; item: Record<string, unknown>; context: Record<string, unknown> };
+    const msg = (text: string, role = 'user', context: Record<string, unknown> = {}): Rec => ({
+      version: 2, context,
+      item: { type: 'message', role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] },
+    });
+    const call = (id: string, name: string): Rec => ({ version: 2, context: {}, item: { type: 'function_call', call_id: id, name, arguments: '{}' } });
+    const out = (id: string, text: string): Rec => ({ version: 2, context: {}, item: { type: 'function_call_output', call_id: id, output: text } });
+    const standing = msg('STANDING system instructions', 'system');
+    const sessionHead = msg('SESSION HEAD marker', 'user', { head: true });
+    // 最近六条的切口落在 c1 的配对中间(调用在窗外、回执在窗内),窗尾 c3 无回执:两者都应被裁掉。
+    const rest: Rec[] = [
+      msg('MAIN-OLD-0'), msg('MAIN-OLD-1'), msg('MAIN-OLD-2'), msg('MAIN-OLD-3'), msg('MAIN-OLD-4'),
+      call('c1', 'pet_say'), out('c1', 'MAIN-OLD-5 receipt'),
+      msg('RECENT-0'), call('c2', 'read_file'), out('c2', 'recent receipt'), msg('RECENT-1'), call('c3', 'pet_say'),
+    ];
+    f.setSnapshot([standing, sessionHead, ...rest]);
     f.goBusy(); f.deliver([f.alarmEvent]);
     expect(f.forks).toHaveLength(1);
     expect(f.forks[0]!.id).toBe('notice');
-    const snap = f.snapshot as unknown[];
-    const messages = f.forks[0]!.messages as Array<{ version?: number; item: { type?: string; role?: string; content?: Array<{ type?: string; text?: string }> } }>;
-    expect(messages).toHaveLength(snap.length + 1);
-    snap.forEach((rec, i) => expect(messages[i]).toBe(rec));
-    const last = messages[messages.length - 1]!;
+    const messages = f.forks[0]!.messages as Array<{ version?: number; item: { type?: string; role?: string; call_id?: string; content?: Array<{ type?: string; text?: string }>; output?: string } }>;
+    const texts = messages.map((m) => m.item.content?.[0]?.text ?? m.item.output ?? '');
+    // 会话头原样保留在开头,更早的主任务记录不进 fork,最近记录在范围内。
+    expect(messages[0]).toBe(standing);
+    expect(messages[1]).toBe(sessionHead);
+    for (const gone of ['MAIN-OLD-0', 'MAIN-OLD-1', 'MAIN-OLD-2', 'MAIN-OLD-3', 'MAIN-OLD-4', 'MAIN-OLD-5 receipt']) {
+      expect(texts.join('\n')).not.toContain(gone);
+    }
+    expect(texts).toContain('RECENT-0');
+    expect(texts).toContain('recent receipt');
+    expect(texts).toContain('RECENT-1');
+    // 配对完整:每条回执都有调用、每条调用都有回执(孤头 c1 回执与孤尾 c3 调用已被裁掉)。
+    const calls = messages.filter((m) => m.item.type === 'function_call').map((m) => m.item.call_id);
+    const outs = messages.filter((m) => m.item.type === 'function_call_output').map((m) => m.item.call_id);
+    expect(calls).toEqual(['c2']);
+    expect(outs).toEqual(['c2']);
+    // 优先事件正文在范围内、倒数第二条;范围指令在尾部且明确只发一条、不续主任务。
+    const priority = messages.at(-2)!;
+    expect(priority.version).toBe(2);
+    expect(priority.item.role).toBe('user');
+    expect(priority.item.content?.[0]?.text).toContain('[alarm] due');
+    const last = messages.at(-1)!;
     expect(last.version).toBe(2);
     expect(last.item.role).toBe('user');
     expect(last.item.content?.[0]?.type).toBe('input_text');
     expect(last.item.content?.[0]?.text).toContain('side channel');
+    expect(last.item.content?.[0]?.text).toContain('exactly once');
+    expect(last.item.content?.[0]?.text).toContain('Do not continue the main task');
     const names = f.forks[0]!.tools.map((t) => t.name);
     expect(names).toContain('fake_say');
     expect(names).not.toContain('write_file');
     expect(f.injected.some((t) => t.includes('side fork'))).toBe(true);
+  });
+
+  it('快照的最近记录已含优先事件正文时不重复追加', () => {
+    const f = forkPersona();
+    const rec = (text: string) => ({ version: 2, context: {}, item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
+    f.setSnapshot([rec('[frame] [alarm] due')]);
+    f.goBusy(); f.deliver([f.alarmEvent]);
+    expect(f.forks).toHaveLength(1);
+    const messages = f.forks[0]!.messages as Array<{ item: { content?: Array<{ text?: string }> } }>;
+    const joined = messages.map((m) => m.item.content?.[0]?.text ?? '').join('\n');
+    expect(joined.split('[alarm] due')).toHaveLength(2);
+    // 追加的只有尾部范围指令一条。
+    expect(messages).toHaveLength(2);
   });
 
   it('带 priority meta 的插话 → 叉;无标记普通消息 → 不叉', () => {

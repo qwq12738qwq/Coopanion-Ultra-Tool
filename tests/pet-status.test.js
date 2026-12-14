@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, linked, previewFit, shrinkToBox, tailAt, tailLine } from '../packages/cortico-world-desktop-pet/web/ui.js';
+import { balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, linked, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine } from '../packages/cortico-world-desktop-pet/web/ui.js';
 import { COO_CSS, mini, normalizeSkin, skinCss } from '../packages/cortico-world-desktop-pet/web/coo/coo.js';
 import { t } from '../packages/cortico-world-desktop-pet/web/i18n.js';
 import { SIZE, scaleSlider, sizeEcho } from '../packages/cortico-world-desktop-pet/web/scale-slider.js';
@@ -42,7 +42,7 @@ function page({ host = false, hash = '', speech = {}, sfx = {}, fetchLooks = asy
     send(data) { this.sent.push(JSON.parse(data)); }
   };
   win.deps = {
-    applyTheme: (theme) => { win.document.documentElement.dataset.theme = theme; }, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, tailAt, tailLine, linked: (text, n) => linked(text, n, win.document),
+    applyTheme: (theme) => { win.document.documentElement.dataset.theme = theme; }, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine, linked: (text, n) => linked(text, n, win.document),
     COO_CSS, mini, normalizeSkin, skinCss,
     createSfx: () => ({ unlock() {}, pop() {}, alert() {}, babble() {}, blub() {}, configure() {}, set() {}, setPan() {}, listenStart() {}, listenEnd() {}, select() {}, tick() {}, ...sfx }),
     createSpeech: () => ({ configure() {}, begin() {}, reveal() { return false; }, stop() {}, active: false, ...speech }),
@@ -60,7 +60,7 @@ function page({ host = false, hash = '', speech = {}, sfx = {}, fetchLooks = asy
     mountHints() {}, tipOf, tipWithoutNote,
     motionLevel, setMotionChoice, watchMotion, cssMs, growFrom, showHide,
   };
-  win.eval(`const { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, tailAt, tailLine, linked, COO_CSS, mini, normalizeSkin, skinCss, createSfx, createSpeech, textSteps, loadBody, t, language, useLanguage, lightWall, dressFloor, modeButton, glowColor, setGlow, bindAppearance, announcePainted, createMic, runFrames, fetchLooks, lookAvailable, lookPicture, sameLook, SIZE, scaleSlider, sizeEcho, restyle, springSize, swapIn, swapOut, mountHints, tipOf, tipWithoutNote, motionLevel, setMotionChoice, watchMotion, cssMs, growFrom, showHide } = window.deps;\n${source}\nbody = window.deps.body; window.page = { onOrder, openInput, openMenu, closeMenu, closeBubble, stepLend, clicksPass, stepWheel, stepSlider, stepTools, stepFade, setBottom, cursor, step: (dt) => { T += dt; stepDialog(dt); stepTalkRead(dt); stepLines(); stepStatus(); layout(dt); }, interactive: () => bubble.matches(UI_SELECTOR), lines: () => lines, overUi: (el) => el.matches(UI_SELECTOR), REPLIED_FADE, UNANSWERED_FADE, MAX_LINES, LINE_FADE };`);
+  win.eval(`const { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine, linked, COO_CSS, mini, normalizeSkin, skinCss, createSfx, createSpeech, textSteps, loadBody, t, language, useLanguage, lightWall, dressFloor, modeButton, glowColor, setGlow, bindAppearance, announcePainted, createMic, runFrames, fetchLooks, lookAvailable, lookPicture, sameLook, SIZE, scaleSlider, sizeEcho, restyle, springSize, swapIn, swapOut, mountHints, tipOf, tipWithoutNote, motionLevel, setMotionChoice, watchMotion, cssMs, growFrom, showHide } = window.deps;\n${source}\nbody = window.deps.body; window.page = { onOrder, openInput, openMenu, closeMenu, closeBubble, stepLend, clicksPass, stepWheel, stepSlider, stepTools, stepFade, setBottom, cursor, step: (dt) => { T += dt; stepDialog(dt); stepTalkRead(dt); stepLines(); stepStatus(); stepSatellites(dt); layout(dt); }, interactive: () => bubble.matches(UI_SELECTOR), lines: () => lines, overUi: (el) => el.matches(UI_SELECTOR), REPLIED_FADE, UNANSWERED_FADE, MAX_LINES, LINE_FADE };`);
   return { ...win.page, bubble: win.document.querySelector('#bubble'), bodyChanges, doc: win.document, sockets, win };
 }
 
@@ -207,6 +207,66 @@ describe('hovering a timed bubble', () => {
     p.cursor.at = { x: 30, y: 20 };
     advance(p, 80);
     expect(p.bubble.hidden).toBe(true);
+  });
+});
+
+describe('a reminder satellite beside the main bubble', () => {
+  /** jsdom lays nothing out: widths are given (main bubble 300 wide, satellites 220), heights likewise. */
+  const sized = (p) => {
+    Object.defineProperties(p.win.HTMLElement.prototype, {
+      offsetWidth: {
+        configurable: true,
+        get() { return this.id === 'bubble' ? 300 : this.parentElement?.id === 'satellites' ? 220 : 120; },
+      },
+      offsetHeight: {
+        configurable: true,
+        get() { return this.id === 'bubble' ? 80 : this.parentElement?.id === 'satellites' ? 70 : 50; },
+      },
+    });
+  };
+  const geometry = (el) => {
+    const left = parseFloat(el.style.left), tail = parseFloat(el.style.getPropertyValue('--tail'));
+    return { left, tail, bw: el.offsetWidth, tailPct: tail / el.offsetWidth };
+  };
+
+  it('puts a left satellite tail a quarter in from its head-side corner, while the main bubble tail sits over the head anchor', () => {
+    const p = page();
+    sized(p);
+    // the main bubble as place() left it for the anchor at x=500: 376..676, tail over the anchor itself
+    p.bubble.getBoundingClientRect = () => ({ left: 376, right: 676, top: 320, bottom: 400 });
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: 'main line' }] });
+    for (let i = 0; i < 4; i++) p.step(.1);
+    const main = geometry(p.bubble);
+    expect(main.left).toBe(376);
+    expect(main.tail).toBe(500 - main.left);
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'reminder line' }] });
+    for (let i = 0; i < 4; i++) p.step(.1);
+    const sat = p.doc.querySelector('#satellites > *');
+    expect(sat).toBeTruthy();
+    const g = geometry(sat);
+    // left of the main bubble (376 - 220 - gap), head anchor far past its right edge at 500
+    expect(g.left).toBe(146);
+    expect(500 - g.left).toBeGreaterThan(g.bw);
+    // tail stops a quarter in from the right (head-side) edge — 75%, not the 29px corner limit (86.8%)
+    expect(g.tail).toBe(165);
+    expect(g.tailPct).toBeCloseTo(.75);
+    expect(g.bw - g.tail).toBeGreaterThanOrEqual(55);
+  });
+
+  it('puts a right satellite tail a quarter in from its left corner when the pet stands near the left edge', () => {
+    const p = page();
+    sized(p);
+    p.win.deps.body.layout.bubble.x = 160;
+    p.onOrder({ t: 'satellite', phase: 'thinking' });
+    const sat = p.doc.querySelector('#satellites > *');
+    expect(sat).toBeTruthy();
+    for (let i = 0; i < 3; i++) p.step(.1);
+    const g = geometry(sat);
+    // the virtual main rect is centred on the anchor (86..306 with the remembered width 220), satellite right of it
+    expect(g.left).toBe(306);
+    expect(160 - g.left).toBeLessThan(0);
+    expect(g.tail).toBe(55);
+    expect(g.tailPct).toBeCloseTo(.25);
   });
 });
 
