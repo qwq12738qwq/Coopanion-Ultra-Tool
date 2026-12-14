@@ -20,7 +20,7 @@
  * `companion.autoUpdate` is sent to the main process at load and on change (`update-settings.ts`).
  *
  * Automatic selection (`autoselect.ts`) wraps the llm route: when the current MCP mode's provider
- * order in the companion group is set, a provider failing past the threshold is marked unavailable
+ * order in the companion group is set, a provider whose own retry attempts are exhausted is marked unavailable
  * and the request continues on the next one; unavailable providers are retested hourly by default
  * through the connection-test route. Its snapshot rides `/api/status` as `autoSelect`.
  *
@@ -85,7 +85,7 @@ import { crashFields, describeEndpoint, publicExtensionName, Telemetry, type Cou
 import { AUTO_UPDATE_DEFAULT, autoUpdateProperties, watchAutoUpdate, type UpdateConfig } from './update-settings.ts';
 import {
   AUTOSELECT_DEFAULT_PROBE_SEC, AUTOSELECT_DEV_ORDER_KEY, AUTOSELECT_ENABLED_KEY, AUTOSELECT_NORMAL_ORDER_KEY,
-  AUTOSELECT_PROBE_SEC_KEY, AUTOSELECT_THRESHOLD_KEY, installAutoSelect, type AutoSelectHandle,
+  AUTOSELECT_PROBE_SEC_KEY, installAutoSelect, type AutoSelectHandle,
 } from './autoselect.ts';
 
 /** The active endpoint's key is set in the process environment or the endpoint's `.env`; a ChatGPT plan's endpoint is signed in. */
@@ -152,7 +152,6 @@ function companionGroup(language: Language): ConfigGroup {
         [AUTOSELECT_ENABLED_KEY]: { type: 'boolean', title: s.autoSelectEnabled.title, description: s.autoSelectEnabled.description, 'x-hot': true },
         [AUTOSELECT_NORMAL_ORDER_KEY]: { type: 'string', title: s.autoSelectNormalOrder.title, description: s.autoSelectNormalOrder.description, 'x-hot': true },
         [AUTOSELECT_DEV_ORDER_KEY]: { type: 'string', title: s.autoSelectDevOrder.title, description: s.autoSelectDevOrder.description, 'x-hot': true },
-        [AUTOSELECT_THRESHOLD_KEY]: { type: 'integer', title: s.autoSelectThreshold.title, description: s.autoSelectThreshold.description, minimum: 1, 'x-hot': true },
         [AUTOSELECT_PROBE_SEC_KEY]: { type: 'integer', title: s.autoSelectProbeSec.title, description: s.autoSelectProbeSec.description, minimum: 1, 'x-hot': true },
         ...autoUpdateProperties(language),
         // Cormini copies `rounds` when the bot is built, so a change applies from the next start
@@ -556,7 +555,7 @@ export async function main(): Promise<void> {
       companion: {
         telemetry: true, contextRing: false, autoUpdate: AUTO_UPDATE_DEFAULT,
         autoSelectEnabled: false,
-        autoSelectNormalOrder: '', autoSelectDevOrder: '', autoSelectThreshold: 3,
+        autoSelectNormalOrder: '', autoSelectDevOrder: '',
         autoSelectProbeSec: AUTOSELECT_DEFAULT_PROBE_SEC,
       },
     }),

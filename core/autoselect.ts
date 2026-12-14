@@ -9,8 +9,10 @@
  * 捕获的客户端同样走选择器（`bind` 一并包上），分类与失效标记与主循环共用同一份状态。
  *
  * 配置在 companion 配置组：主开关 `autoSelectEnabled`（缺省关，关时完全直通手动当前端点，
- * 顺序与阈值保留不动不起作用），两条模式顺序为逗号分隔的供应商名串（配置通道只写标量与二元组，
- * 列表以逗号串存，如桌宠的 `hoverButtons`），阈值与探测间隔为整数。供应商条目的 spec/options 不参与读写。
+ * 顺序保留不动不起作用），两条模式顺序为逗号分隔的供应商名串（配置通道只写标量与二元组，
+ * 列表以逗号串存，如桌宠的 `hoverButtons`），探测间隔为整数（秒）。跳过时机不用全局阈值：
+ * 每端点自己的 `options.retryAttempts`（经注入的查询现读，整次耗尽即失效），供应商条目的
+ * spec/options 只读重试次数、不改写。存量配置里的旧阈值键已废弃，载入时忽略。
  *
  * 复探走现成的连接测试路由（`POST /api/providers/:name/test`，经 provider-coo 的 `testEndpoint`
  * 原样调用回环端点）：进程内定时器只探失效中的供应商，探测成功由选择器清计数与失效标记。
@@ -21,7 +23,7 @@ import { getByPath } from 'cortico/core/config-schema.ts';
 import type { Core } from 'cortico/core/core.ts';
 import type { CoreConfig } from 'cortico/core/types.ts';
 import {
-  AUTOSELECT_DEFAULT_PROBE_MS, AUTOSELECT_DEFAULT_THRESHOLD, createAutoSelect, parseAutoSelectOrder,
+  AUTOSELECT_DEFAULT_PROBE_MS, createAutoSelect, parseAutoSelectOrder, retryAttemptsOf,
   testEndpoint, type AutoSelectConfig, type AutoSelectSnapshot, type WebUiCall,
 } from 'cortico-provider-coo';
 
@@ -31,8 +33,6 @@ export const AUTOSELECT_ENABLED_KEY = 'companion.autoSelectEnabled';
 export const AUTOSELECT_NORMAL_ORDER_KEY = 'companion.autoSelectNormalOrder';
 /** 开发模式的供应商优先序配置键（逗号分隔的供应商名串，空即关闭）。 */
 export const AUTOSELECT_DEV_ORDER_KEY = 'companion.autoSelectDevOrder';
-/** 连续失败阈值配置键。 */
-export const AUTOSELECT_THRESHOLD_KEY = 'companion.autoSelectThreshold';
 /** 失效探测间隔配置键（秒）。 */
 export const AUTOSELECT_PROBE_SEC_KEY = 'companion.autoSelectProbeSec';
 /** 失效探测间隔的缺省秒数（60 分钟）。 */
@@ -50,7 +50,6 @@ export function readAutoSelectConfig(config: CoreConfig): AutoSelectConfig {
     enabled: getByPath(root, AUTOSELECT_ENABLED_KEY) === true,
     normalOrder: parseAutoSelectOrder(getByPath(root, AUTOSELECT_NORMAL_ORDER_KEY)),
     devOrder: parseAutoSelectOrder(getByPath(root, AUTOSELECT_DEV_ORDER_KEY)),
-    threshold: intOr(getByPath(root, AUTOSELECT_THRESHOLD_KEY), AUTOSELECT_DEFAULT_THRESHOLD),
     probeMs: intOr(getByPath(root, AUTOSELECT_PROBE_SEC_KEY), AUTOSELECT_DEFAULT_PROBE_SEC) * 1000,
   };
 }
@@ -112,6 +111,10 @@ export function installAutoSelect(
       return { ok: result.ok, why: result.why };
     },
     activeName: () => config.activeProvider || null,
+    retryAttemptsFor: (name) => {
+      const entry = config.providers[name];
+      return entry ? retryAttemptsOf(entry) : 0;
+    },
     warn: (message, err) => log.warn(message, err === undefined ? {} : { err }),
   });
   llm.respond = (request, options) => selector.respond(request, options);

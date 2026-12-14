@@ -50,18 +50,20 @@ const configWith = (companion: Record<string, unknown>): CoreConfig => ({
 } as unknown as CoreConfig);
 
 describe('readAutoSelectConfig', () => {
-  it('解析逗号串顺序并给出阈值 3 与探测 3600 秒缺省，主开关缺省关', () => {
+  it('解析逗号串顺序并给出探测 3600 秒缺省，主开关缺省关', () => {
     expect(readAutoSelectConfig(configWith({ autoSelectNormalOrder: 'a, b, a' }))).toEqual({
-      enabled: false, normalOrder: ['a', 'b'], devOrder: [], threshold: 3, probeMs: 3_600_000,
+      enabled: false, normalOrder: ['a', 'b'], devOrder: [], probeMs: 3_600_000,
     });
     expect(AUTOSELECT_DEFAULT_PROBE_SEC).toBe(3600);
   });
 
-  it('读出配置的阈值与探测秒数', () => {
-    const cfg = readAutoSelectConfig(configWith({ autoSelectEnabled: true, autoSelectThreshold: 5, autoSelectProbeSec: 60 }));
+  it('读出配置的探测秒数；存量旧阈值键废弃忽略、载入不报错', () => {
+    const cfg = readAutoSelectConfig(configWith({ autoSelectEnabled: true, autoSelectProbeSec: 60 }));
     expect(cfg.enabled).toBe(true);
-    expect(cfg.threshold).toBe(5);
     expect(cfg.probeMs).toBe(60_000);
+    const legacy = readAutoSelectConfig(configWith({ autoSelectEnabled: true, autoSelectThreshold: 9 }));
+    expect(legacy.enabled).toBe(true);
+    expect('threshold' in legacy).toBe(false);
   });
 });
 
@@ -71,7 +73,7 @@ describe('installAutoSelect', () => {
       a: async () => { throw fail429('a'); },
       b: async () => answered('b', 'model-b'),
     });
-    const config = configWith({ autoSelectEnabled: true, autoSelectNormalOrder: 'a,b', autoSelectThreshold: 1 });
+    const config = configWith({ autoSelectEnabled: true, autoSelectNormalOrder: 'a,b' });
     const handle = installAutoSelect(core, config, { mode: 'normal' }, { port: () => null, password: () => '' });
     try {
       const out = await llm.respond({ model: 'model-a', input: [] } as never, {});

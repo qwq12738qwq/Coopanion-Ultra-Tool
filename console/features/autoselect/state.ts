@@ -1,7 +1,8 @@
 /**
  * 自动选择的状态：普通/开发双模式各自一份供应商优先顺序的显示排列（order 恒为当前名单的一个
- * 排列），加全局一份跳过阈值。顺序与阈值的持久形态在后端 companion 配置组（逗号串与整数，
- * 见 `backendState`）；载入以后端为准，本机 localStorage 原型（`STORAGE_KEY`）仅作一次性迁移源。
+ * 排列）。顺序的持久形态在后端 companion 配置组（逗号串，见 `backendState`）；载入以后端为准，
+ * 本机 localStorage 原型（`STORAGE_KEY`）仅作一次性迁移源。跳过时机无全局阈值，由各供应商
+ * 条目自己的重试次数决定（后端选择器应用，本状态不持有）。
  * 当前使用是派生量——当前模式列表中第一个未被标记不可用的条目；不可用集合 = 名单 readiness
  * 失效 ∪ 后端标记失效（`mergeUnavailable`），不存进本状态。
  */
@@ -15,20 +16,16 @@ export interface ModeState {
 
 export interface AutoSelectState {
   mode: AutoMode;
-  /** 跳过阈值：接入后端后，同一供应商连续失败达到此次数即跳过；缺省 3。预览期不驱动任何转移。 */
-  threshold: number;
   modes: Record<AutoMode, ModeState>;
 }
 
 /** 本机原型存档的 localStorage 键，仅在后端配置为空时作一次性迁移源；脚注向用户声明此点。 */
 export const STORAGE_KEY = 'coopanion.autoselect.prototype.v1';
-export const DEFAULT_THRESHOLD = 3;
 
 /** 后端 companion 配置组 id 与自动选择的四个键（顺序为逗号串，空串即该模式关闭自动选择）。 */
 export const AUTOSELECT_GROUP = 'companion';
 export const NORMAL_ORDER_KEY = 'companion.autoSelectNormalOrder';
 export const DEV_ORDER_KEY = 'companion.autoSelectDevOrder';
-export const THRESHOLD_KEY = 'companion.autoSelectThreshold';
 /** 主开关配置键：关时一切按手动切换（缺省 false），开且顺序非空时自动选择接管。 */
 export const ENABLED_KEY = 'companion.autoSelectEnabled';
 
@@ -53,15 +50,11 @@ function displayOrder(order: readonly string[], names: readonly string[]): strin
 
 /** 后端配置值（companion 组相关键）加当前名单得出页面状态；顺序为空时显示为名单原序（自动选择仍关闭，直到写入非空顺序）。 */
 export function backendState(
-  values: { normalOrder?: unknown; devOrder?: unknown; threshold?: unknown },
+  values: { normalOrder?: unknown; devOrder?: unknown },
   names: readonly string[],
 ): AutoSelectState {
-  const threshold = typeof values.threshold === 'number' && Number.isInteger(values.threshold) && values.threshold >= 1
-    ? values.threshold
-    : DEFAULT_THRESHOLD;
   return {
     mode: 'normal',
-    threshold,
     modes: {
       normal: { order: displayOrder(parseBackendOrder(values.normalOrder), names) },
       dev: { order: displayOrder(parseBackendOrder(values.devOrder), names) },
@@ -113,7 +106,6 @@ const emptyMode = (names: readonly string[]): ModeState => ({ order: [...names] 
 export function seedState(names: readonly string[]): AutoSelectState {
   return {
     mode: 'normal',
-    threshold: DEFAULT_THRESHOLD,
     modes: { normal: emptyMode(names), dev: emptyMode(names) },
   };
 }
@@ -176,12 +168,8 @@ export function parseStored(raw: string | null, names: readonly string[]): AutoS
   const normal = parseMode(data.modes && isRecord(data.modes) ? data.modes.normal : undefined, names);
   const dev = parseMode(data.modes && isRecord(data.modes) ? data.modes.dev : undefined, names);
   if (!normal || !dev) return null;
-  const threshold = typeof data.threshold === 'number' && Number.isInteger(data.threshold) && data.threshold >= 1
-    ? data.threshold
-    : DEFAULT_THRESHOLD;
   return {
     mode: data.mode === 'dev' ? 'dev' : 'normal',
-    threshold,
     modes: { normal, dev },
   };
 }

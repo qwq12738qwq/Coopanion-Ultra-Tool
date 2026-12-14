@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   backendState, currentOf, downFromStatus, enabledOf, mergeUnavailable, moveBy,
   parseBackendOrder, parseStored, seedState, serialize, setOrder, syncToCatalog,
-  DEFAULT_THRESHOLD,
 } from '../console/features/autoselect/state.ts';
 
 const NAMES = ['a', 'b', 'c'];
@@ -10,7 +9,6 @@ const NAMES = ['a', 'b', 'c'];
 describe('autoselect preview state', () => {
   it('seeds both modes with the full catalog order and makes the first entry current', () => {
     const s = seedState(NAMES);
-    expect(s.threshold).toBe(DEFAULT_THRESHOLD);
     expect(s.mode).toBe('normal');
     expect(s.modes.normal.order).toEqual(NAMES);
     expect(s.modes.dev.order).toEqual(NAMES);
@@ -78,14 +76,11 @@ describe('autoselect preview state', () => {
     expect(currentOf(s, 'normal')).toBeNull();
   });
 
-  it('reads back the stored threshold and falls back to the default for invalid values', () => {
+  it('ignores the legacy stored threshold field (no global threshold any more)', () => {
     const s = seedState(NAMES);
-    s.threshold = 5;
-    expect(parseStored(serialize(s), NAMES)?.threshold).toBe(5);
-    const bad = JSON.stringify({ ...JSON.parse(serialize(s)), threshold: 0 });
-    expect(parseStored(bad, NAMES)?.threshold).toBe(3);
-    const frac = JSON.stringify({ ...JSON.parse(serialize(s)), threshold: 2.5 });
-    expect(parseStored(frac, NAMES)?.threshold).toBe(3);
+    const parsed = parseStored(JSON.stringify({ ...JSON.parse(serialize(s)), threshold: 5 }), NAMES);
+    expect(parsed).toEqual(s);
+    expect(parsed && 'threshold' in parsed).toBe(false);
   });
 
   it('round-trips through serialization', () => {
@@ -107,7 +102,6 @@ describe('autoselect preview state', () => {
     });
     expect(parseStored(partial, NAMES)).toEqual({
       mode: 'normal',
-      threshold: 4,
       modes: { normal: { order: ['b', 'a', 'c'] }, dev: { order: ['a', 'b', 'c'] } },
     });
   });
@@ -117,15 +111,11 @@ describe('autoselect preview state', () => {
     expect(parseBackendOrder('')).toEqual([]);
     expect(parseBackendOrder(undefined)).toEqual([]);
     expect(parseBackendOrder(3)).toEqual([]);
-    const s = backendState({ normalOrder: 'c,a', devOrder: 'zzz', threshold: 5 }, NAMES);
+    const s = backendState({ normalOrder: 'c,a', devOrder: 'zzz' }, NAMES);
     // 名单外的名字剔除，缺失的按名单顺序补到尾部，双模式各自以后端列表为准
     expect(s.modes.normal.order).toEqual(['c', 'a', 'b']);
     expect(s.modes.dev.order).toEqual(['a', 'b', 'c']);
-    expect(s.threshold).toBe(5);
     expect(currentOf(s, 'normal')).toBe('c');
-    expect(backendState({}, NAMES).threshold).toBe(DEFAULT_THRESHOLD);
-    expect(backendState({ threshold: 0 }, NAMES).threshold).toBe(DEFAULT_THRESHOLD);
-    expect(backendState({ threshold: 2.5 }, NAMES).threshold).toBe(DEFAULT_THRESHOLD);
     // 空顺序显示为名单原序（自动选择关闭，直到页面写入非空顺序）
     expect(backendState({ normalOrder: '', devOrder: '' }, NAMES).modes.normal.order).toEqual(NAMES);
   });

@@ -1,11 +1,13 @@
 /**
- * 自动选择：按当前模式的供应商优先序逐个尝试供应商的包装层。某个供应商连续失败达到阈值后
- * 标记失效，同一请求透明地换到下一个供应商继续；失效供应商按探测间隔复用连接测试恢复，
- * 恢复后计数清零、位置不变，优先级自然恢复。没有配置顺序（空）时直通调用方给的默认目标，
- * 行为与不装此层一致。
+ * 自动选择：按当前模式的供应商优先序逐个尝试供应商的包装层。某个供应商整次请求失败
+ * （其自身重试次数已耗尽，见下）即标记失效，同一请求透明地换到下一个供应商继续；
+ * 失效供应商按探测间隔复用连接测试恢复，恢复后计数清零、位置不变，优先级自然恢复。
+ * 没有配置顺序（空）时直通调用方给的默认目标，行为与不装此层一致。
  *
  * 失败口径与供应商层重试（`retryRespond` in index.ts）相同：只数 `GenerationError` 且状态为
- * 0（传输断开）、429 或 ≥500 的失败；单供应商内部先耗尽它自己的传输重试，整次耗尽计一次。
+ * 0（传输断开）、429 或 ≥500 的失败；单供应商内部先按该端点自己的 `retryAttempts` 重试耗尽，
+ * 耗尽后的整次失败计一次并立即失效——跳过时机完全由各端点条目上的重试次数设置决定
+ * （经 `retryAttemptsFor` 注入，与 `retryAttemptsOf` 同口径），本层不再设全局阈值。
  * 非重试类错误（4xx 业务错误等）原样抛出，不计数、不顺延。信号中断不计数。
  *
  * 透明顺延只在该次尝试尚未向调用方送出任何流式事件时发生：已经送出内容的请求换供应商会
@@ -14,14 +16,12 @@
  *
  * 主开关 `enabled` 决定听谁的：关时完全直通默认目标（手动选择的当前端点），不计数、不探测；
  * 开且当前模式顺序非空时接管，开但顺序为空时回落默认目标。开关翻转（任一方向）清空全部
- * 健康状态，重新开启从头计数。顺序与阈值在关时保留不动，不起作用。
+ * 健康状态，重新开启从头计数。顺序在关时保留不动，不起作用。
  */
 import { GenerationError, type GenerateOptions, type Generation } from 'cortico/core/generation.ts';
 import type { ModelSpec } from 'cortico/core/types.ts';
 import type { Request } from 'cortico/protocol/open-responses/index.ts';
 
-/** 同一供应商连续失败多少次标记失效；前端配置的缺省值。 */
-export const AUTOSELECT_DEFAULT_THRESHOLD = 3;
 /** 失效供应商的缺省探测间隔（60 分钟）。 */
 export const AUTOSELECT_DEFAULT_PROBE_MS = 60 * 60_000;
 
@@ -42,7 +42,6 @@ export interface AutoSelectConfig {
   enabled: boolean;
   normalOrder: string[];
   devOrder: string[];
-  threshold: number;
   probeMs: number;
 }
 
@@ -60,6 +59,8 @@ export interface AutoSelectDeps {
   probe: (name: string) => Promise<AutoSelectProbeResult>;
   /** 手动选择的当前端点名（直通/回落时的当前来源）；未注入时当前来源只报 manual。 */
   activeName?: () => string | null;
+  /** 该供应商生效的重试次数（`retryAttemptsOf` 同口径：缺省 0、上限 10；条目缺失按 0），供状态呈现。 */
+  retryAttemptsFor(name: string): number;
   now?: () => number;
   warn?: (message: string, err?: unknown) => void;
 }
@@ -72,6 +73,8 @@ export interface AutoSelectProviderState {
   lastError: string | null;
   lastStatus: number | null;
   nextProbeAt: string | null;
+  /** 该供应商生效的重试次数（条目 `options.retryAttempts`，缺省 0、上限 10）：跳过时机由它决定。 */
+  retryAttempts: number;
 }
 
 /** 状态面：前端读取的最小面（计数、是否失效、错误摘要、下次探测时刻）。 */
@@ -82,7 +85,6 @@ export interface AutoSelectSnapshot {
   takeover: boolean;
   source: 'autoSelect' | 'manual';
   mode: AutoSelectMode;
-  threshold: number;
   probeMs: number;
   /** 当前实际使用的供应商：接管时为当前模式顺序第一个可用者，未接管时为手动当前端点。 */
   current: string | null;
@@ -115,8 +117,9 @@ export function parseAutoSelectOrder(raw: unknown): string[] {
   return out;
 }
 
-const saneThreshold = (value: number): number =>
-  Number.isFinite(value) && value >= 1 ? Math.floor(value) : AUTOSELECT_DEFAULT_THRESHOLD;
+/** 重试次数与 `retryAttemptsOf` 同口径：有限非负数取整、上限 10，其余读 0。 */
+const saneRetryAttempts = (value: number): number =>
+  Number.isFinite(value) && value >= 0 ? Math.min(10, Math.floor(value)) : 0;
 
 const saneProbeMs = (value: number): number =>
   Number.isFinite(value) && value >= 1 ? Math.floor(value) : AUTOSELECT_DEFAULT_PROBE_MS;
@@ -180,7 +183,6 @@ export class AutoSelectSelector {
     if (!cfg.enabled) return this.deps.fallback(request, options);
     const order = this.orderFor(this.deps.mode(), cfg);
     if (!order.length) return this.deps.fallback(request, options);
-    const threshold = saneThreshold(cfg.threshold);
     let lastError: unknown = null;
     for (const name of order) {
       const health = this.stateOf(name);
@@ -210,10 +212,10 @@ export class AutoSelectSelector {
         health.summary = summary;
         health.status = status;
         lastError = err;
-        if (health.failures < threshold) throw err;
+        // 整次失败即失效：该端点的传输重试（`retryAttempts` 次）已在内部耗尽，跳过时机到此为止。
         health.invalid = true;
         health.nextProbeAtMs = this.now() + saneProbeMs(cfg.probeMs);
-        this.deps.warn?.(`供应商 ${name} 连续失败 ${health.failures} 次，标记失效并顺延到下一个供应商`, err);
+        this.deps.warn?.(`供应商 ${name} 整次请求失败（重试次数已耗尽），标记失效并顺延到下一个供应商`, err);
         // 已送出流式内容时不透明顺延：原错误上抛，下轮请求自然改走下一个未失效供应商。
         if (streamed > 0) throw err;
       }
@@ -249,7 +251,6 @@ export class AutoSelectSelector {
       takeover,
       source: takeover ? 'autoSelect' : 'manual',
       mode,
-      threshold: saneThreshold(cfg.threshold),
       probeMs: saneProbeMs(cfg.probeMs),
       current,
       providers: names.map((name) => {
@@ -261,6 +262,7 @@ export class AutoSelectSelector {
           lastError: health?.summary ?? null,
           lastStatus: health?.status ?? null,
           nextProbeAt: health?.nextProbeAtMs != null ? new Date(health.nextProbeAtMs).toISOString() : null,
+          retryAttempts: saneRetryAttempts(this.deps.retryAttemptsFor(name)),
         };
       }),
     };

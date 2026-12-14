@@ -11,11 +11,8 @@
 .provider-autoselect > :not(.connection-hub) { flex: none; }
 .connection-index > :not(.connection-cards) { flex: none; }
 .autoselect-controls { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
-/* 阈值字段与模式分段同行基线对齐：label 与输入框横排，输入框定宽（压过 .fieldrow > input.field 的全宽）。 */
-.autoselect-controls .autoselect-threshold-field { display: flex; align-items: center; gap: 10px; margin: 0; }
-.autoselect-controls .autoselect-threshold-field .fieldlabel { margin: 0; white-space: nowrap; }
-.autoselect-controls .fieldrow > input.autoselect-threshold { width: 72px; flex: none; }
-.autoselect-threshold-hint { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.6; }
+/* 重试次数说明行：占满控件行整行（与开关、模式页签同排在其下）。 */
+.autoselect-retry-note { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.6; }
 .autoselect-grip { cursor: grab; touch-action: none; user-select: none; color: var(--ink-dim); margin-right: 6px; }
 .autoselect-grip:active { cursor: grabbing; }
 .autoselect-grip:hover { color: var(--ink-soft); }

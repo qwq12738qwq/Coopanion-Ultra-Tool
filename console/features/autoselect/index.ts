@@ -2,12 +2,12 @@
  * 「自动选择」：模型供应商下的二级供应商排序页。普通/开发双模式各自维护供应商优先顺序，
  * 当前使用是当前模式列表第一个可用条目的只读派生徽标（卡片的 is-active 与状态行同源于供应商卡的呈现）。
  * 名单只读消费 `GET /api/providers` 的公开路由（名称/模型/模块标题与 readiness 展示字段），读取失败或为空时
- * 只显示失败/空态说明；顺序与跳过阈值存后端 companion 配置组（`GET`/`POST /api/config`），载入以后端为准；
- * 主开关关时顺序与阈值只保存在后端不起作用，一切按模型供应商页的手动当前端点，
+ * 只显示失败/空态说明；顺序存后端 companion 配置组（`GET`/`POST /api/config`），载入以后端为准；
+ * 主开关关时顺序只保存在后端不起作用，一切按模型供应商页的手动当前端点，
  * 本机 localStorage 原型仅在后端配置为空时作一次性迁移源。失效状态读后端状态面（`/api/status` 的
  * `autoSelect` 字段）：失效集合为 readiness 失效与后端标记失效的并集，原因优先后端的计数/错误/下次探测。
  * 行渲染复用供应商页的 connection-card 卡片类名与结构（见 advanced/features/providers），
- * 专有控件（手柄、上下移、页签、阈值）只加 autoselect.css 的最小规则。
+ * 专有控件（手柄、上下移、页签、主开关）只加 autoselect.css 的最小规则。
  */
 import { get, setConfig } from '../../base/api.ts';
 import { dragList, moveGap, settledBox } from '../../base/drag.ts';
@@ -16,10 +16,10 @@ import type { Page, PageContext } from '../../base/page.ts';
 import { pageIntro } from '../../base/ui/page.ts';
 import { cssMs } from 'cortico-world-desktop-pet/web/motion-frames.js';
 import {
-  AUTOSELECT_GROUP, DEV_ORDER_KEY, ENABLED_KEY, NORMAL_ORDER_KEY, THRESHOLD_KEY,
+  AUTOSELECT_GROUP, DEV_ORDER_KEY, ENABLED_KEY, NORMAL_ORDER_KEY,
   backendState, currentOf, downFromStatus, enabledOf, mergeUnavailable, moveBy,
   parseBackendOrder, parseStored, setOrder,
-  DEFAULT_THRESHOLD, STORAGE_KEY,
+  STORAGE_KEY,
   type AutoMode, type AutoSelectState, type BackendDownInfo,
 } from './state.ts';
 import { S } from './strings.ts';
@@ -70,7 +70,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
   };
   const errMsg = (err: unknown): string => err instanceof Error ? err.message : String(err);
 
-  /** 把顺序或阈值写回后端配置；失败只提示一行，不回滚页面上的显示（下次载入以后端为准）。 */
+  /** 把顺序写回后端配置；失败只提示一行，不回滚页面上的显示（下次载入以后端为准）。 */
   const persist = (values: Record<string, unknown>): void => {
     void setConfig(AUTOSELECT_GROUP, values, { signal })
       .then(() => { if (!signal.aborted) notice(null); })
@@ -82,24 +82,8 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     orderLive[state.mode] = state.modes[state.mode].order.length > 0;
     persist({ [key]: state.modes[state.mode].order.join(',') });
   };
-  const saveThreshold = (): void => { if (state) persist({ [THRESHOLD_KEY]: state.threshold }); };
 
-  const thresholdInput = ui.input({
-    type: 'number',
-    value: String(DEFAULT_THRESHOLD),
-    onChange: (v) => {
-      if (!state) return;
-      const n = Number(v);
-      if (!Number.isInteger(n) || n < 1) { thresholdInput.value = String(state.threshold); return; }
-      state.threshold = n;
-      saveThreshold();
-    },
-  });
-  thresholdInput.min = '1';
-  thresholdInput.classList.add('autoselect-threshold');
-  const thresholdField = ui.field(S.thresholdLabel, thresholdInput);
-  thresholdField.classList.add('autoselect-threshold-field');
-  const thresholdHint = ui.h('p', 'muted autoselect-threshold-hint', S.thresholdHint);
+  const retryNote = ui.h('p', 'muted autoselect-retry-note', S.retryNote);
   const modes = ui.segmented([
     { value: 'normal', label: S.modeNormal },
     { value: 'dev', label: S.modeDev },
@@ -133,7 +117,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     },
   });
   const controls = ui.h('div', 'autoselect-controls');
-  controls.append(autoSwitch.el, modes.el, thresholdField, thresholdHint);
+  controls.append(autoSwitch.el, modes.el, retryNote);
   intro.append(controls);
 
   const orderSection = ui.section(S.orderTitle(S.modeNormal), S.loading);
@@ -233,7 +217,6 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
         : live ? (current ? S.usingNow(current) : allUnavailable ? S.allUnavailable : S.emptyList)
           : manualCurrent ? S.fallbackManual(manualCurrent) : S.noProviders;
     if (modes.value !== mode) modes.setValue(mode);
-    if (doc.activeElement !== thresholdInput) thresholdInput.value = String(st.threshold);
 
     const reflow = animate ? measureReflow(listEl, ':scope > .connection-card', (el) => el.classList.contains('connection-drag-copy') ? undefined : el.dataset.name) : null;
     const wanted = new Set(m.order);
@@ -352,14 +335,14 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     catalog = new Map(list.map((p) => [p.name, p]));
     const names = list.map((p) => p.name);
 
-    // 顺序与阈值以后端 companion 配置为准；读取失败时按空配置显示名单原序并提示一行。
-    let values: { enabled?: unknown; normalOrder?: unknown; devOrder?: unknown; threshold?: unknown } | null = null;
+    // 顺序以后端 companion 配置为准；读取失败时按空配置显示名单原序并提示一行。
+    let values: { enabled?: unknown; normalOrder?: unknown; devOrder?: unknown } | null = null;
     let configError: string | null = null;
     try {
       const data = await get<{ groups?: Array<{ group?: { id?: unknown }; values?: Record<string, unknown> }> }>('/api/config', { signal });
       const entry = data?.groups?.find((g) => g.group?.id === AUTOSELECT_GROUP);
       const v = entry?.values ?? {};
-      values = { enabled: v[ENABLED_KEY], normalOrder: v[NORMAL_ORDER_KEY], devOrder: v[DEV_ORDER_KEY], threshold: v[THRESHOLD_KEY] };
+      values = { enabled: v[ENABLED_KEY], normalOrder: v[NORMAL_ORDER_KEY], devOrder: v[DEV_ORDER_KEY] };
     } catch (err) {
       configError = errMsg(err);
     }
@@ -371,7 +354,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       orderLive.dev = parseBackendOrder(values.devOrder).length > 0;
     }
 
-    // 一次性迁移：后端两条顺序皆空且本机原型有存档时，把原型顺序与阈值写入后端一次，
+    // 一次性迁移：后端两条顺序皆空且本机原型有存档时，把原型顺序写入后端一次，
     // 成功后删除本地存档；之后一律以后端为准。后端非空（哪怕只配了一条）不再看本地存档。
     const prototype = parseStored(readStored(), names);
     const backendEmpty = values !== null
@@ -384,7 +367,6 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
         await setConfig(AUTOSELECT_GROUP, {
           [NORMAL_ORDER_KEY]: prototype.modes.normal.order.join(','),
           [DEV_ORDER_KEY]: prototype.modes.dev.order.join(','),
-          [THRESHOLD_KEY]: prototype.threshold,
         }, { signal });
         clearStored();
         orderLive.normal = prototype.modes.normal.order.length > 0;

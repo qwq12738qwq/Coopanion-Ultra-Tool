@@ -962,6 +962,9 @@ describe('provider page tabs', () => {
     expect(detail).not.toBeNull();
     expect(detail.querySelector('.autoselect-detail-facts')).not.toBeNull();
     expect(detail.querySelector('.autoselect-strategy').textContent.length).toBeGreaterThan(0);
+    // 全局阈值控件已删：无阈值输入行，代之以静态重试次数说明行。
+    expect(pane.querySelector('.autoselect-threshold-field')).toBeNull();
+    expect(pane.querySelector('.autoselect-retry-note')?.textContent.length).toBeGreaterThan(0);
   });
 });
 

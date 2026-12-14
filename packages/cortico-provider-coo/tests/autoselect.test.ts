@@ -1,13 +1,13 @@
 /**
- * 自动选择包装层（src/autoselect.ts）：假供应商矩阵——阈值顺延、未达阈值抛错、全部失效、
- * 探测恢复/保持失效、双模式独立、未配置直通、非重试类错误不计数。探测间隔用注入的短值
- * 与可控时钟触发，不等真实的 60 分钟。
+ * 自动选择包装层（src/autoselect.ts）：假供应商矩阵——整次失败耗尽即失效顺延（跳过时机由
+ * 各端点注入的重试次数决定，无全局阈值）、全部失效、探测恢复/保持失效、双模式独立、
+ * 未配置直通、非重试类错误不计数。探测间隔用注入的短值与可控时钟触发，不等真实的 60 分钟。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { GenerationError, type Generation } from 'cortico/core/generation.ts';
 import type { Request } from 'cortico/protocol/open-responses/index.ts';
 import {
-  AUTOSELECT_DEFAULT_PROBE_MS, AUTOSELECT_DEFAULT_THRESHOLD, createAutoSelect,
+  AUTOSELECT_DEFAULT_PROBE_MS, createAutoSelect,
   parseAutoSelectOrder, type AutoSelectConfig, type AutoSelectMode, type AutoSelectProbeResult, type AutoSelectTarget,
 } from '../src/autoselect.ts';
 
@@ -41,13 +41,16 @@ function fakeSupplier(name: string): FakeSupplier {
   };
 }
 
-function rig(opts: { mode?: AutoSelectMode; probe?: (name: string) => Promise<AutoSelectProbeResult>; now?: () => number; activeName?: string } = {}) {
+function rig(opts: { mode?: AutoSelectMode; probe?: (name: string) => Promise<AutoSelectProbeResult>; now?: () => number; activeName?: string; retryAttempts?: Record<string, number>; legacyThreshold?: number } = {}) {
   const suppliers = new Map<string, FakeSupplier>();
   const config: AutoSelectConfig = {
     enabled: true,
     normalOrder: ['a', 'b'], devOrder: ['b', 'a'],
-    threshold: 3, probeMs: AUTOSELECT_DEFAULT_PROBE_MS,
+    probeMs: AUTOSELECT_DEFAULT_PROBE_MS,
   };
+  // 旧版全局阈值字段仅用于证明已被废弃：注入后选择器必须忽略它。
+  if (opts.legacyThreshold !== undefined) (config as unknown as Record<string, unknown>).threshold = opts.legacyThreshold;
+  const retries: Record<string, number> = { ...(opts.retryAttempts ?? {}) };
   const fallback = vi.fn(async (req: Request) => {
     const out = answered('active');
     void req;
@@ -61,52 +64,55 @@ function rig(opts: { mode?: AutoSelectMode; probe?: (name: string) => Promise<Au
     probe: opts.probe ?? (async () => false),
     now: opts.now,
     activeName: () => opts.activeName ?? null,
+    retryAttemptsFor: (name) => retries[name] ?? 0,
   });
   const supplier = (name: string) => {
     let found = suppliers.get(name);
     if (!found) { found = fakeSupplier(name); suppliers.set(name, found); }
     return found;
   };
-  return { selector, config, fallback, supplier };
+  return { selector, config, fallback, supplier, retries };
 }
 
 const alwaysFail = (name: string, status: number) => async (): Promise<Generation> => { throw fail(name, status); };
 
 describe('AutoSelectSelector', () => {
-  it('首选连续 429 达阈值后标记失效，同一请求透明顺延到次选并成功', async () => {
-    const { selector, config, supplier } = rig();
-    config.threshold = 2;
+  it('首选整次失败（重试耗尽）即标记失效，同一请求透明顺延到次选并成功', async () => {
+    const { selector, supplier } = rig();
     const a = supplier('a');
     const b = supplier('b');
     a.setBehavior(alwaysFail('a', 429));
-    // 第一次请求：a 失败 1 次（未达阈值），直接抛错
-    await expect(selector.respond(request(), {})).rejects.toMatchObject({ status: 429 });
-    expect(b.calls).toEqual([]);
-    // 第二次请求：a 再失败达阈值，透明换到 b 成功（同一次 respond 内）
     const out = await selector.respond(request(), {});
     expect(out.origin.instance).toBe('b');
-    expect(a.calls.map((c) => c.model)).toEqual(['model-a', 'model-a']);
+    expect(a.calls.map((c) => c.model)).toEqual(['model-a']);
     expect(b.calls.map((c) => c.model)).toEqual(['model-b']);
     const snap = selector.snapshot();
-    expect(snap.providers.find((p) => p.name === 'a')).toMatchObject({ failures: 2, invalid: true });
+    expect(snap.providers.find((p) => p.name === 'a')).toMatchObject({ failures: 1, invalid: true });
     expect(snap.providers.find((p) => p.name === 'a')?.lastError).toContain('429');
     expect(snap.current).toBe('b');
   });
 
-  it('未达阈值不顺延：直接抛错且次选不被调用', async () => {
-    const { selector, supplier } = rig();
-    const a = supplier('a');
-    const b = supplier('b');
-    a.setBehavior(alwaysFail('a', 503));
+  it('各端点按自己的重试次数呈现与失效：retryAttempts 0 与 5 各一次整次失败都失效', async () => {
+    const { selector, supplier } = rig({ retryAttempts: { a: 0, b: 5 } });
+    supplier('a').setBehavior(alwaysFail('a', 503));
+    supplier('b').setBehavior(alwaysFail('b', 503));
     await expect(selector.respond(request(), {})).rejects.toMatchObject({ status: 503 });
-    expect(b.calls).toEqual([]);
-    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ failures: 1, invalid: false });
-    expect(selector.snapshot().current).toBe('a');
+    const snap = selector.snapshot();
+    expect(snap.providers.find((p) => p.name === 'a')).toMatchObject({ invalid: true, retryAttempts: 0 });
+    expect(snap.providers.find((p) => p.name === 'b')).toMatchObject({ invalid: true, retryAttempts: 5 });
+  });
+
+  it('旧全局阈值配置值已被废弃：注入 threshold 仍按整次耗尽即失效', async () => {
+    const { selector, supplier } = rig({ legacyThreshold: 99 });
+    supplier('a').setBehavior(alwaysFail('a', 429));
+    supplier('b');
+    const out = await selector.respond(request(), {});
+    expect(out.origin.instance).toBe('b');
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ invalid: true, failures: 1 });
   });
 
   it('全部供应商失效时原样抛出最后一个错误', async () => {
     const { selector, config, supplier } = rig();
-    config.threshold = 1;
     config.normalOrder = ['a', 'b'];
     supplier('a').setBehavior(alwaysFail('a', 500));
     supplier('b').setBehavior(alwaysFail('b', 429));
@@ -119,7 +125,6 @@ describe('AutoSelectSelector', () => {
   it('探测成功后计数清零、失效解除，优先级回到首位', async () => {
     let now = 1_000_000;
     const { selector, config, supplier } = rig({ now: () => now, probe: async () => true });
-    config.threshold = 1;
     config.probeMs = 60_000;
     supplier('a').setBehavior(alwaysFail('a', 429));
     supplier('b');
@@ -137,7 +142,6 @@ describe('AutoSelectSelector', () => {
     let now = 1_000_000;
     const probe = vi.fn(async () => ({ ok: false, why: 'HTTP 503 still down' }));
     const { selector, config, supplier } = rig({ now: () => now, probe });
-    config.threshold = 1;
     config.probeMs = 60_000;
     supplier('a').setBehavior(alwaysFail('a', 503));
     supplier('b');
@@ -155,7 +159,6 @@ describe('AutoSelectSelector', () => {
 
   it('短探测间隔注入时定时器能自动触发恢复（不等真实 60 分钟）', async () => {
     const { selector, config, supplier } = rig({ probe: async () => true });
-    config.threshold = 1;
     config.probeMs = 25;
     supplier('a').setBehavior(alwaysFail('a', 429));
     supplier('b');
@@ -224,7 +227,6 @@ describe('AutoSelectSelector', () => {
 
   it('开→关→开清空健康状态：此前失效者再开启后恢复可选且从头计数', async () => {
     const { selector, config, supplier } = rig();
-    config.threshold = 1;
     supplier('a').setBehavior(alwaysFail('a', 429));
     supplier('b');
     await selector.respond(request(), {});
@@ -244,7 +246,6 @@ describe('AutoSelectSelector', () => {
     let now = 1_000_000;
     const probe = vi.fn(async () => true);
     const { selector, config, supplier } = rig({ now: () => now, probe });
-    config.threshold = 1;
     config.probeMs = 60_000;
     supplier('a').setBehavior(alwaysFail('a', 429));
     supplier('b');
@@ -265,19 +266,16 @@ describe('AutoSelectSelector', () => {
     expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ failures: 0, invalid: false });
   });
 
-  it('一次成功清掉先前的失败计数', async () => {
+  it('一次成功后计数为零且不失效', async () => {
     const { selector, supplier } = rig();
     const a = supplier('a');
-    a.setBehavior(alwaysFail('a', 429));
-    await expect(selector.respond(request(), {})).rejects.toMatchObject({ status: 429 });
-    a.setBehavior(async () => answered('a'));
     await selector.respond(request(), {});
     expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ failures: 0, invalid: false });
+    expect(selector.snapshot().current).toBe('a');
   });
 
   it('已送出流式事件后失败不透明顺延，抛原错误由上层处理', async () => {
     const { selector, config, supplier } = rig();
-    config.threshold = 1;
     const a = supplier('a');
     const b = supplier('b');
     a.setBehavior(async () => { throw fail('a', 503); });
@@ -295,9 +293,15 @@ describe('AutoSelectSelector', () => {
     expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ invalid: true });
   });
 
-  it('缺省阈值是 3、缺省探测间隔是 60 分钟', () => {
-    expect(AUTOSELECT_DEFAULT_THRESHOLD).toBe(3);
+  it('缺省探测间隔是 60 分钟；逐端点重试次数按同口径清洗（上限 10、负数与非数读 0）', () => {
     expect(AUTOSELECT_DEFAULT_PROBE_MS).toBe(3_600_000);
+    const { selector, supplier } = rig({ retryAttempts: { a: 99, b: -1 } });
+    supplier('a');
+    supplier('b');
+    const snap = selector.snapshot();
+    expect(snap.providers.find((p) => p.name === 'a')?.retryAttempts).toBe(10);
+    expect(snap.providers.find((p) => p.name === 'b')?.retryAttempts).toBe(0);
+    expect('threshold' in snap).toBe(false);
   });
 });
 
