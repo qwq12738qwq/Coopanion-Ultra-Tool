@@ -1,7 +1,8 @@
 /**
  * 自动选择原型（真实供应商排序预览）的状态：普通/开发双模式各自一份全量供应商优先顺序
- * （order 恒为当前名单的一个排列），加全局一份计划阈值与当前模式。
- * 当前使用是派生量——当前模式列表的第一项。
+ * （order 恒为当前名单的一个排列），加全局一份跳过阈值与当前模式。
+ * 当前使用是派生量——当前模式列表中第一个未被标记不可用的条目；不可用标记来自名单条目的
+ * readiness（见 index.ts），不存进本状态。
  * 状态只存 localStorage（`STORAGE_KEY`，键名沿用先前模拟版，旧存档中已移除的字段在载入时忽略，
  * 未加入形态的旧顺序在载入时按名单顺序补齐到尾部），
  * 不写任何供应商配置；连续失败顺延与探测恢复在后端接入后才生效。
@@ -16,7 +17,7 @@ export interface ModeState {
 
 export interface AutoSelectState {
   mode: AutoMode;
-  /** 计划阈值：接入后端后，连续失败达到此次数即顺延；缺省 3。预览期不驱动任何转移。 */
+  /** 跳过阈值：接入后端后，同一供应商连续失败达到此次数即跳过；缺省 3。预览期不驱动任何转移。 */
   threshold: number;
   modes: Record<AutoMode, ModeState>;
 }
@@ -36,9 +37,12 @@ export function seedState(names: readonly string[]): AutoSelectState {
   };
 }
 
-/** 当前使用的供应商：当前模式列表的第一项；列表为空时为 null。 */
-export function currentOf(state: AutoSelectState, mode: AutoMode): string | null {
-  return state.modes[mode].order[0] ?? null;
+/**
+ * 当前使用的供应商：当前模式列表中第一个不在 `unavailable` 内的条目。
+ * 不传 `unavailable` 时即列表第一项；全部不可用或列表为空时为 null。
+ */
+export function currentOf(state: AutoSelectState, mode: AutoMode, unavailable?: ReadonlySet<string>): string | null {
+  return state.modes[mode].order.find((name) => !unavailable?.has(name)) ?? null;
 }
 
 /** 在当前顺序中与相邻条目交换（上移/下移按钮的键盘可达替代路径）。 */

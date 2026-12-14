@@ -1,8 +1,8 @@
 /**
  * 「自动选择」：模型供应商下的二级真实供应商排序预览页。普通/开发双模式各自维护供应商优先顺序，
- * 当前使用是当前模式列表第一项的只读派生徽标（卡片的 is-active 与状态行同源于供应商卡的呈现）。
- * 名单只读消费 `GET /api/providers` 的公开路由（仅名称/模型/模块标题等展示字段），读取失败或为空时
- * 只显示失败/空态说明；顺序、当前模式与计划阈值仅存本机 localStorage，未接后端，不改变供应商配置。
+ * 当前使用是当前模式列表第一个可用条目的只读派生徽标（卡片的 is-active 与状态行同源于供应商卡的呈现）。
+ * 名单只读消费 `GET /api/providers` 的公开路由（名称/模型/模块标题与 readiness 展示字段），读取失败或为空时
+ * 只显示失败/空态说明；顺序、当前模式与跳过阈值仅存本机 localStorage，未接后端，不改变供应商配置。
  * 行渲染复用供应商页的 connection-card 卡片类名与结构（见 advanced/features/providers），
  * 专有控件（手柄、上下移、页签、阈值）只加 autoselect.css 的最小规则。
  */
@@ -19,8 +19,12 @@ import {
 } from './state.ts';
 import { S } from './strings.ts';
 
-/** Only the display fields of a provider entry are consumed. */
-interface ProviderLite { name: string; model: string | null; moduleTitle?: string }
+/**
+ * Only the display fields of a provider entry are consumed. `failed` mirrors the providers
+ * page's readiness tone: the entry's readiness state is not 'ready'. An entry without a
+ * readiness field counts as available. `failReason` is the readiness reason when present.
+ */
+interface ProviderLite { name: string; model: string | null; moduleTitle?: string; failed: boolean; failReason: string | null }
 
 interface RowRefs {
   el: HTMLElement;
@@ -28,6 +32,7 @@ interface RowRefs {
   kindValue: HTMLElement;
   modelValue: HTMLElement;
   status: HTMLElement;
+  note: HTMLElement;
   up: HTMLButtonElement;
   down: HTMLButtonElement;
 }
@@ -59,6 +64,9 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
   });
   thresholdInput.min = '1';
   thresholdInput.classList.add('autoselect-threshold');
+  const thresholdField = ui.field(S.thresholdLabel, thresholdInput);
+  thresholdField.classList.add('autoselect-threshold-field');
+  const thresholdHint = ui.h('p', 'muted autoselect-threshold-hint', S.thresholdHint);
   const modes = ui.segmented([
     { value: 'normal', label: S.modeNormal },
     { value: 'dev', label: S.modeDev },
@@ -73,7 +81,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     },
   });
   const controls = ui.h('div', 'autoselect-controls');
-  controls.append(modes.el, ui.field(S.thresholdLabel, thresholdInput));
+  controls.append(modes.el, thresholdField, thresholdHint);
   intro.append(controls);
 
   const orderSection = ui.section(S.orderTitle(S.modeNormal), S.loading);
@@ -112,6 +120,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     const kindValue = fact(facts, 'kind', 'kind');
     const modelValue = fact(facts, 'model', 'model');
     const status = ui.h('div', 'connection-status');
+    const note = ui.h('div', 'connection-secondary');
 
     const up = ui.button('↑', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, -1); save(); paint(); } });
     up.setAttribute('aria-label', S.moveUp);
@@ -121,8 +130,8 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     down.title = S.moveDown;
     const actions = ui.h('div', 'autoselect-actions');
     actions.append(up, down);
-    el.append(title, facts, status, actions);
-    return { el, nameText, kindValue, modelValue, status, up, down };
+    el.append(title, facts, status, note, actions);
+    return { el, nameText, kindValue, modelValue, status, note, up, down };
   }
 
   function paint(animate = true): void {
@@ -130,10 +139,12 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     if (!st) return;
     const mode = st.mode;
     const m = st.modes[mode];
-    const current = currentOf(st, mode);
+    const unavailable = new Set([...catalog.values()].filter((p) => p.failed).map((p) => p.name));
+    const current = currentOf(st, mode, unavailable);
+    const allUnavailable = catalog.size > 0 && unavailable.size === catalog.size;
     const modeLabel = mode === 'normal' ? S.modeNormal : S.modeDev;
     orderHeading.textContent = S.orderTitle(modeLabel);
-    orderDesc.textContent = current ? S.usingNow(current) : catalog.size ? S.emptyList : S.noProviders;
+    orderDesc.textContent = current ? S.usingNow(current) : allUnavailable ? S.allUnavailable : catalog.size ? S.emptyList : S.noProviders;
     if (modes.value !== mode) modes.setValue(mode);
     if (doc.activeElement !== thresholdInput) thresholdInput.value = String(st.threshold);
 
@@ -149,10 +160,14 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       refs.nameText.textContent = name;
       refs.kindValue.textContent = entry?.moduleTitle ?? '—';
       refs.modelValue.textContent = entry?.model ?? '—';
+      const failed = entry?.failed ?? false;
       const active = current === name;
-      refs.status.dataset.tone = active ? 'active' : '';
-      refs.status.textContent = active ? `● ${S.inUse}` : '';
-      refs.el.classList.toggle('is-active', active);
+      refs.status.dataset.tone = failed ? 'error' : active ? 'active' : '';
+      refs.status.textContent = failed ? `! ${S.unavailable}` : active ? `● ${S.inUse}` : '';
+      refs.note.textContent = failed ? (entry?.failReason ?? '') : '';
+      refs.note.hidden = !refs.note.textContent;
+      refs.el.classList.toggle('is-unavailable', failed);
+      refs.el.classList.toggle('is-active', active && !failed);
       refs.up.disabled = i === 0;
       refs.down.disabled = i === m.order.length - 1;
     });
@@ -215,12 +230,19 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     let list: ProviderLite[] = [];
     let loadError: string | null = null;
     try {
-      const data = await get<{ providers?: Array<{ name?: unknown; model?: unknown; moduleTitle?: unknown }> }>('/api/providers', { signal });
-      list = (data?.providers ?? []).flatMap((p) => (
-        typeof p?.name === 'string' && p.name
-          ? [{ name: p.name, model: typeof p.model === 'string' ? p.model : null, moduleTitle: typeof p.moduleTitle === 'string' ? p.moduleTitle : undefined }]
-          : []
-      ));
+      const data = await get<{ providers?: Array<{ name?: unknown; model?: unknown; moduleTitle?: unknown; readiness?: unknown }> }>('/api/providers', { signal });
+      list = (data?.providers ?? []).flatMap((p) => {
+        if (typeof p?.name !== 'string' || !p.name) return [];
+        const readiness = p.readiness && typeof p.readiness === 'object'
+          ? p.readiness as { state?: unknown; reason?: unknown } : null;
+        return [{
+          name: p.name,
+          model: typeof p.model === 'string' ? p.model : null,
+          moduleTitle: typeof p.moduleTitle === 'string' ? p.moduleTitle : undefined,
+          failed: readiness !== null && typeof readiness.state === 'string' && readiness.state !== 'ready',
+          failReason: typeof readiness?.reason === 'string' && readiness.reason ? readiness.reason : null,
+        }];
+      });
     } catch (err) {
       loadError = err instanceof Error ? err.message : String(err);
     }

@@ -4,10 +4,17 @@
    此处只补供应商页没有对应物的手柄与动作行。 */
 .featureslot-providers > .provider-autoselect:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .provider-autoselect > :not(.connection-cards) { flex: none; }
-.autoselect-controls { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.autoselect-threshold { width: 72px; }
+.autoselect-controls { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+/* 阈值字段与模式分段同行基线对齐：label 与输入框横排，输入框定宽（压过 .fieldrow > input.field 的全宽）。 */
+.autoselect-controls .autoselect-threshold-field { display: flex; align-items: center; gap: 10px; margin: 0; }
+.autoselect-controls .autoselect-threshold-field .fieldlabel { margin: 0; white-space: nowrap; }
+.autoselect-controls .fieldrow > input.autoselect-threshold { width: 72px; flex: none; }
+.autoselect-threshold-hint { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.6; }
 .autoselect-grip { cursor: grab; touch-action: none; user-select: none; color: var(--ink-dim); margin-right: 6px; }
 .autoselect-grip:active { cursor: grabbing; }
 .autoselect-grip:hover { color: var(--ink-soft); }
 .autoselect-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .autoselect-foot { margin: 14px 2px 0; font-size: 12px; line-height: 1.6; }
+/* 失效条目弱化呈现：边框与名称降调、名称仍可读；状态行走供应商页既有 error 色（tone 规则在 styles.css）。 */
+.connection-card.is-unavailable { border-color: color-mix(in srgb, var(--border) 55%, transparent); }
+.connection-card.is-unavailable .connection-name { color: var(--ink-dim); }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   currentOf, moveBy, parseStored, seedState, serialize, setOrder, syncToCatalog,
+  DEFAULT_THRESHOLD,
 } from '../console/features/autoselect/state.ts';
 
 const NAMES = ['a', 'b', 'c'];
@@ -8,13 +9,31 @@ const NAMES = ['a', 'b', 'c'];
 describe('autoselect preview state', () => {
   it('seeds both modes with the full catalog order and makes the first entry current', () => {
     const s = seedState(NAMES);
-    expect(s.threshold).toBe(3);
+    expect(s.threshold).toBe(DEFAULT_THRESHOLD);
     expect(s.mode).toBe('normal');
     expect(s.modes.normal.order).toEqual(NAMES);
     expect(s.modes.dev.order).toEqual(NAMES);
     expect(currentOf(s, 'normal')).toBe('a');
     expect(currentOf(s, 'dev')).toBe('a');
     expect(currentOf(seedState([]), 'normal')).toBeNull();
+  });
+
+  it('currentOf skips unavailable entries, per mode, and is null when all are unavailable', () => {
+    const s = seedState(NAMES);
+    expect(currentOf(s, 'normal', new Set(['a']))).toBe('b');
+    expect(currentOf(s, 'normal', new Set(['a', 'b']))).toBe('c');
+    expect(currentOf(s, 'normal', new Set(NAMES))).toBeNull();
+    expect(currentOf(s, 'normal', new Set())).toBe('a');
+    expect(currentOf(s, 'normal')).toBe('a');
+    moveBy(s, 'dev', 'a', 1);
+    expect(currentOf(s, 'dev', new Set(['b']))).toBe('a');
+    expect(currentOf(seedState([]), 'normal', new Set())).toBeNull();
+  });
+
+  it('unavailable marking is not stored: a round-trip keeps the full order for later derivation', () => {
+    const s = seedState(NAMES);
+    expect(currentOf(s, 'normal', new Set(['a', 'b']))).toBe('c');
+    expect(parseStored(serialize(s), NAMES)).toEqual(s);
   });
 
   it('keeps the two modes independent', () => {
