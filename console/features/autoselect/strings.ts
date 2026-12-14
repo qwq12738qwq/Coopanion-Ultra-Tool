@@ -33,6 +33,9 @@ const zh = {
   enabledLabel: '启用自动选择',
   closedManual: '已关闭：按模型供应商页的手动切换',
   fallbackManual: (name: string) => `当前使用（手动回落）：${name}`,
+  detailTitle: '当前供应商',
+  nextProbeLabel: '下次探测',
+  strategyNote: '切换策略：当前模式顺序中第一个可用供应商正在使用；同一供应商连续失败达到阈值后标记失效，顺延到下一个，失效供应商每小时探测一次，恢复后回到原来的位置。关闭顶部开关后全部按手动切换。在左侧列表拖动卡片调整顺序。',
   footnote: (key: string) => `顺序与次数保存在后端配置，按当前模式顺序生效：当前使用第一个可用供应商，连续失败达到次数时顺延到下一个；失效供应商每小时探测一次，恢复后回到原来的位置。顶部开关关闭时，顺序与次数只保存在后端不起作用，一切按模型供应商页的手动切换。本机旧原型（localStorage 键：${key}）只在后端配置为空时一次性迁移，之后不再读取。`,
   loading: '加载中…',
 };
@@ -60,6 +63,9 @@ export const en: typeof zh = {
   enabledLabel: 'Enable automatic selection',
   closedManual: 'Off: the manual switch on the Model connections page applies',
   fallbackManual: (name: string) => `In use now (manual fallback): ${name}`,
+  detailTitle: 'Current provider',
+  nextProbeLabel: 'Next probe',
+  strategyNote: 'Switching policy: the first available provider in the current mode order is in use. When a provider fails that many times in a row it is marked unavailable and the next one takes over; unavailable providers are probed hourly and return to their place once they pass. With the switch at the top off, everything follows the manual choice. Drag cards in the list on the left to reorder.',
   footnote: (key: string) => `Order and threshold live in the backend configuration and apply per mode: the first available provider in the current mode's order is in use, and after that many consecutive failures the next one takes over. Unavailable providers are probed hourly and return to their place once they pass. With the switch at the top off, order and threshold are only kept in the backend and do nothing; the manual switch on the Model connections page applies. The old local prototype (localStorage key: ${key}) is migrated once, only while the backend configuration is empty, and never read again.`,
   loading: 'Loading…',
 };

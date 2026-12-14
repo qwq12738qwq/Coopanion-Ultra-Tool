@@ -23,6 +23,9 @@ export const S: Partial<typeof en> = {
   enabledLabel: 'Activer la sélection automatique',
   closedManual: 'Désactivé : le changement manuel de la page « Connexions modèle » s’applique',
   fallbackManual: (name: string) => `En cours d’utilisation (repli manuel) : ${name}`,
+  detailTitle: 'Fournisseur actuel',
+  nextProbeLabel: 'Prochain test',
+  strategyNote: "Politique de basculement : le premier fournisseur disponible de l'ordre du mode courant est en cours d'utilisation. Quand un fournisseur échoue autant de fois de suite que le seuil, il est marqué indisponible et le suivant prend le relais ; les fournisseurs indisponibles sont testés toutes les heures et retrouvent leur place une fois le test réussi. Quand l'interrupteur en haut est désactivé, tout suit le choix manuel. Faites glisser les cartes dans la liste à gauche pour changer l'ordre.",
   footnote: (key: string) => `L'ordre et le seuil vivent dans la configuration backend et s'appliquent par mode : le premier fournisseur disponible de l'ordre du mode courant est en cours d'utilisation, et après ce nombre d'échecs consécutifs le suivant prend le relais. Les fournisseurs indisponibles sont testés toutes les heures et retrouvent leur place une fois le test réussi. Quand l’interrupteur en haut est désactivé, l’ordre et le seuil restent seulement enregistrés dans le backend sans effet ; le changement manuel de la page « Connexions modèle » s’applique. L'ancien prototype local (clé localStorage : ${key}) n'est migré qu'une fois, tant que la configuration backend est vide, puis n'est plus jamais lu.`,
   loading: 'Chargement…',
 };

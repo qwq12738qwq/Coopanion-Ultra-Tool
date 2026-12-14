@@ -13,6 +13,8 @@ export { connectChatGPT, connectVendor, testEndpoint, type ConnectResult };
 export interface Status {
   loop?: { paused?: boolean };
   modelConnection?: { ready: boolean; name: string; model: string | null; module: string; moduleTitle: string; baseUrl?: string } | null;
+  /** 自动选择状态面：接管中时实际当前供应商名在 `current`（手动端点仍在 `modelConnection`）。 */
+  autoSelect?: { enabled?: boolean; takeover?: boolean; source?: string; current?: string | null } | null;
 }
 
 /** The WebUI routes for `connect.ts`: GET without a body, POST with one. */

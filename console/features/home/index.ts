@@ -19,7 +19,7 @@
  */
 
 import { actionProblem } from '../../base/ui/problem.ts';
-import { invokePanel } from '../../base/api.ts';
+import { get, invokePanel } from '../../base/api.ts';
 import { LANGUAGE } from '../../base/language.ts';
 import type { Page, PageContext } from '../../base/page.ts';
 import { intro } from '../intro.ts';
@@ -32,6 +32,7 @@ import {
   connectChatGPT, connectionVendor, connectVendor, consoleCall, defaultRegion, localized, readStatus, regionsOf, siteOf, testEndpoint, VENDOR_ICONS, vendorName, vendorsFor,
   type ConnectResult, type Region, type Status, type Vendor,
 } from './model.ts';
+import { effectiveConnection, type ProviderListEntry } from './connection.ts';
 import { S } from './strings.ts';
 
 const PET_PAGE = 'world:desktop-pet';
@@ -248,7 +249,16 @@ async function mount(ctx: PageContext): Promise<void> {
   };
 
   const refreshModel = async () => {
-    renderStatus(await readStatus(signal));
+    const st = await readStatus(signal);
+    if (signal.aborted) return;
+    // 自动选择接管时先取供应商名单，再以实际当前条目的读数呈现（`effectiveConnection`）；
+    // 名单读取失败时保留状态面的手动读数。未接管时不取名单，与上游一致。
+    if (st.autoSelect?.takeover !== true) { renderStatus(st); return; }
+    try {
+      const data = await get<{ providers?: ProviderListEntry[] }>('/api/providers', opts);
+      if (signal.aborted) return;
+      renderStatus({ ...st, modelConnection: effectiveConnection(st, data?.providers) });
+    } catch { renderStatus(st); }
   };
 
   const showTest = (r: ConnectResult, line = modelMsg) => {

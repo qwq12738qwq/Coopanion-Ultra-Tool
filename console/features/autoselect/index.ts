@@ -143,9 +143,21 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
   const emptyEl = ui.placeholder(S.loading);
   listEl.append(emptyEl);
 
+  // 双列与供应商设置 pane 同构：左索引列（标题区 + 卡片滚动列表，拖动仍是纵向列表语义），
+  // 右详情列（当前供应商读数 + 策略说明）。hub/index/detail 类在 styles.css 全局命中；
+  // pane 高度链与 --provider-edge 由 autoselect.css 按设置 pane 的规则补齐（见该文件头）。
+  const indexCol = ui.h('div', 'connection-index');
+  indexCol.append(orderSection, listEl);
+  const detailSection = ui.section(S.detailTitle, S.loading);
+  const detailDesc = detailSection.querySelector('.sectiondesc')!;
+  const detailEl = ui.h('div', 'connection-detail autoselect-detail');
+  detailEl.append(detailSection);
+  const hub = ui.h('div', 'connection-hub autoselect-hub');
+  hub.append(indexCol, detailEl);
+
   const foot = ui.h('p', 'muted autoselect-foot', S.footnote(STORAGE_KEY));
 
-  root.append(intro, noticeLine, orderSection, listEl, foot);
+  root.append(intro, noticeLine, hub, foot);
 
   const rows = new Map<string, RowRefs>();
   const rowEls = (): HTMLElement[] =>
@@ -159,6 +171,14 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     parent.append(box);
     return value;
   };
+
+  // 详情列读数格：与卡片同一 fact 形状；策略说明静态文案在格下。
+  const detailFacts = ui.h('div', 'connection-facts autoselect-detail-facts');
+  const detailNameValue = fact(detailFacts, 'name', 'name');
+  const detailKindValue = fact(detailFacts, 'kind', 'kind');
+  const detailModelValue = fact(detailFacts, 'model', 'model');
+  const detailProbeValue = fact(detailFacts, 'probe', S.nextProbeLabel);
+  detailSection.append(detailFacts, ui.h('p', 'muted autoselect-strategy', S.strategyNote));
 
   function createRow(name: string): RowRefs {
     const el = ui.h('article', 'connection-card');
@@ -246,6 +266,16 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       emptyEl.textContent = catalog.size ? S.emptyList : S.noProviders;
       listEl.append(emptyEl);
     }
+    // 详情列：实际当前供应商的读数（接管时为顺序首个可用者，未接管时为手动当前端点）。
+    const currentEntry = current ? catalog.get(current) : undefined;
+    const currentDown = current ? backendDown.get(current) : undefined;
+    detailNameValue.textContent = current ?? '—';
+    detailKindValue.textContent = currentEntry?.moduleTitle ?? '—';
+    detailModelValue.textContent = currentEntry?.model ?? '—';
+    detailProbeValue.textContent = currentDown ? (probeTime(currentDown.nextProbeAt) ?? '—') : '—';
+    detailDesc.textContent = currentDown
+      ? S.downNote(currentDown.failures, currentDown.lastError, probeTime(currentDown.nextProbeAt))
+      : orderDesc.textContent;
     reflow?.play();
   }
 

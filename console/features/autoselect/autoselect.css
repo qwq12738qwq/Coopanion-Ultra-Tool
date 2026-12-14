@@ -1,9 +1,15 @@
-/* 自动选择页：pane 高度链比照供应商设置 pane（styles.css 的 .featureslot-providers > .provider-settings）——
-   pane 占满 slot 的 flex 高度，卡片列表（.connection-cards，flex:1/min-height:0/overflow-y:auto）自己滚动，
-   其余子项不收缩；页脚固定在 pane 底部。其余卡片样式全部复用供应商卡规则（.connection-*），
-   此处只补供应商页没有对应物的手柄与动作行。 */
-.featureslot-providers > .provider-autoselect:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.provider-autoselect > :not(.connection-cards) { flex: none; }
+/* 自动选择页：与供应商设置 pane 同构的双列布局——左 .connection-index（标题区 + .connection-cards
+   纵向滚动列表），右 .connection-detail（当前供应商详情）。高度链照搬设置 pane：
+   pane（.featureslot-providers > .provider-autoselect）占满 slot 的 flex 高度且 min-height:0，
+   .connection-hub 以 flex:1/min-height:0 撑满剩余高度，索引列内卡片列表自己滚动（styles.css
+   的 .connection-cards 规则：flex:1/min-height:0/overflow-y:auto），其余子项不收缩。
+   .connection-hub/.connection-index/.connection-detail/.connection-cards 均为 styles.css 的
+   全局类名（不带 pane 作用域），在本 pane 的祖先链下直接命中；只有 --provider-edge 是设置 pane
+   作用域的变量（详情列的边距与滚动槽补偿），此处按同一表达式在 autoselect pane 上补定义。
+   其余卡片样式全部复用供应商卡规则（.connection-*），此处只补供应商页没有对应物的手柄、动作行与详情间距。 */
+.featureslot-providers > .provider-autoselect:not([hidden]) { --provider-edge:calc(var(--page-gutter) + 10px + max(0px,(100cqw - var(--content-width)) / 2)); display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.provider-autoselect > :not(.connection-hub) { flex: none; }
+.connection-index > :not(.connection-cards) { flex: none; }
 .autoselect-controls { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
 /* 阈值字段与模式分段同行基线对齐：label 与输入框横排，输入框定宽（压过 .fieldrow > input.field 的全宽）。 */
 .autoselect-controls .autoselect-threshold-field { display: flex; align-items: center; gap: 10px; margin: 0; }
@@ -14,6 +20,8 @@
 .autoselect-grip:active { cursor: grabbing; }
 .autoselect-grip:hover { color: var(--ink-soft); }
 .autoselect-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.autoselect-detail-facts { margin-top: 12px; }
+.autoselect-strategy { margin-top: 16px; font-size: 12px; line-height: 1.7; }
 .autoselect-foot { margin: 14px 2px 0; font-size: 12px; line-height: 1.6; }
 /* 失效条目弱化呈现：边框与名称降调、名称仍可读；状态行走供应商页既有 error 色（tone 规则在 styles.css）。 */
 .connection-card.is-unavailable { border-color: color-mix(in srgb, var(--border) 55%, transparent); }

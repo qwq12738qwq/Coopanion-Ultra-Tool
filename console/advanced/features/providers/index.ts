@@ -80,12 +80,18 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
   state.providers.sort((a, b) => Number(b.name === state.active) - Number(a.name === state.active));
   const modules = await get<Module[]>('/api/provider-modules', opts);
   if (ctx.signal.aborted) return;
-  // 自动选择主开关走状态面读数（与自动选择页同一来源）：开时手动切换按钮置灰并说明改去自动选择页调整。
+  // 自动选择状态走状态面读数（与自动选择页同一来源）：开时手动切换按钮置灰并说明改去自动选择页调整；
+  // 接管时卡片高亮以实际当前供应商为准（autoSelect.current），手动 active 的卡回到普通可用态呈现。
   let autoSelectEnabled = false;
+  let autoTakeover = false;
+  let autoCurrent: string | null = null;
   const readAutoSelectEnabled = async (): Promise<void> => {
     try {
-      const data = await get<{ autoSelect?: { enabled?: unknown } }>('/api/status', opts);
-      if (!ctx.signal.aborted) autoSelectEnabled = data?.autoSelect?.enabled === true;
+      const data = await get<{ autoSelect?: { enabled?: unknown; takeover?: unknown; current?: unknown } }>('/api/status', opts);
+      if (ctx.signal.aborted) return;
+      autoSelectEnabled = data?.autoSelect?.enabled === true;
+      autoTakeover = data?.autoSelect?.takeover === true;
+      autoCurrent = typeof data?.autoSelect?.current === 'string' && data.autoSelect.current ? data.autoSelect.current : null;
     } catch { /* keep the previous reading */ }
   };
   await readAutoSelectEnabled();
@@ -162,7 +168,9 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
         if (identity === NEW_DRAFT_ID) cards.prepend(el); else cards.append(el);
         node = { el, title, kind, model, status, secondary, activate, erase }; nodes.set(identity, node);
       }
-      const active = identity === state.active;
+      // 接管时以实际当前供应商为卡片的当前态；未接管时与上游一致（手动 active）。
+      const shownActive = autoTakeover && autoCurrent ? autoCurrent : state.active;
+      const active = identity === shownActive;
       node.el.classList.toggle('is-active', active); node.el.classList.toggle('is-selected', identity === selected);
       node.title.textContent = identity === NEW_DRAFT_ID ? newDraft?.name || S.newName : identity;
       node.title.title = node.title.textContent;

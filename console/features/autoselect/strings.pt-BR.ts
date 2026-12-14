@@ -23,6 +23,9 @@ export const S: Partial<typeof en> = {
   enabledLabel: 'Ativar a seleção automática',
   closedManual: 'Desativada: vale a troca manual na página «Conexões de modelo»',
   fallbackManual: (name: string) => `Em uso agora (recurso manual): ${name}`,
+  detailTitle: 'Provedor atual',
+  nextProbeLabel: 'Próxima verificação',
+  strategyNote: 'Política de troca: está em uso o primeiro provedor disponível da ordem do modo atual. Quando um provedor falha tantas vezes seguidas quanto o limite, é marcado como indisponível e o próximo assume; provedores indisponíveis são verificados a cada hora e voltam ao seu lugar quando passam. Com a chave acima desativada, vale a troca manual em tudo. Arraste os cartões na lista à esquerda para reordenar.',
   footnote: (key: string) => `A ordem e o limite ficam na configuração do backend e valem por modo: o primeiro provedor disponível da ordem do modo atual está em uso e, após esse número de falhas consecutivas, o próximo assume. Provedores indisponíveis são verificados a cada hora e voltam ao seu lugar quando passam. Com a chave acima desativada, a ordem e o limite ficam apenas salvos no backend, sem efeito; vale a troca manual na página «Conexões de modelo». O antigo protótipo local (chave do localStorage: ${key}) é migrado uma única vez, só enquanto a configuração do backend está vazia, e nunca mais é lido.`,
   loading: 'Carregando…',
 };

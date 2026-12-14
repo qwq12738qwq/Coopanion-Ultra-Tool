@@ -76,7 +76,7 @@ function stub(over = {}) {
     else if (u === '/api/webui/manifest') body = { protocolVersion: CONSOLE_PROTOCOL_VERSION, framework: {}, providers: over.pages ?? [] };
     else if (u === '/api/worlds/visibility') body = { driftedWorlds: over.driftedWorlds ?? [] };
     else if (u === '/api/providers') body = { scope: 'test-provider-tabs', active: over.active ?? '', providers: over.providers ?? [] };
-    else if (u === '/api/status') body = { autoSelect: { enabled: over.autoSelectEnabled ?? false } };
+    else if (u === '/api/status') body = { autoSelect: { enabled: over.autoSelectEnabled ?? false, takeover: over.autoTakeover ?? false, current: over.autoCurrent ?? null, source: over.autoTakeover ? 'autoSelect' : 'manual' } };
     else if (u.startsWith('/api/providers/') && u.endsWith('/delete')) { over.onDelete?.(u); body = { ok: true }; }
     else if (u.startsWith('/api/providers/')) { const name = decodeURIComponent(u.slice('/api/providers/'.length)); body = { name, revision: 'r1', references: over.references?.[name] ?? [], entry: { kind: 'openai', baseUrl: 'https://example.invalid', spec: { model: 'm' } }, secret: null }; }
     else if (u === '/api/provider-modules') body = [];
@@ -804,6 +804,15 @@ describe('provider connection cards', () => {
     expect(offBtn.disabled).toBe(false);
     expect(offBtn.title).toBe(providerStrings.activate);
   });
+  it('highlights the automatic-selection current card while takeover is on', async () => {
+    const { root } = await openConnections({ active: 'a', autoSelectEnabled: true, autoTakeover: true, autoCurrent: 'b' });
+    const cardB = root.querySelector('.connection-card[data-provider="b"]');
+    const cardA = root.querySelector('.connection-card[data-provider="a"]');
+    expect(cardB.classList.contains('is-active')).toBe(true);
+    expect(cardB.querySelector('.connection-status').textContent).toContain(providerStrings.active);
+    expect(cardA.classList.contains('is-active')).toBe(false);
+    expect(cardA.querySelector('.connection-status').dataset.tone).toBe('ready');
+  });
   it('reorders the cards by dragging and keeps the order for the next visit', async () => {
     window.localStorage.clear();
     const { root } = await openConnections();
@@ -938,6 +947,21 @@ describe('provider page tabs', () => {
     expect(tabs[1].textContent).toBe(providerStrings.autoSelectTab);
     expect(root.querySelector('.provider-settings').hidden).toBe(false);
     expect(calls.some(call => call.url.startsWith('/api/extensions'))).toBe(false);
+  });
+  it('lays the auto-select pane out as index list plus detail column', async () => {
+    const connection = (name) => ({ name, moduleTitle: 'OpenAI', module: 'openai', model: 'm', revision: 'r1', readiness: { state: 'ready' }, usage: [] });
+    stub({ providers: ['a', 'b', 'c'].map(connection), active: 'a' });
+    const { ctx, root } = await openProviders();
+    await navigate(ctx, 'autoselect');
+    await flush(60);
+    const pane = root.querySelector('.provider-autoselect');
+    expect(pane.querySelector(':scope > .connection-hub')).not.toBeNull();
+    expect(pane.querySelector('.connection-index > .connection-cards')).not.toBeNull();
+    expect(pane.querySelectorAll('.connection-index .connection-card')).toHaveLength(3);
+    const detail = pane.querySelector('.connection-hub > .connection-detail');
+    expect(detail).not.toBeNull();
+    expect(detail.querySelector('.autoselect-detail-facts')).not.toBeNull();
+    expect(detail.querySelector('.autoselect-strategy').textContent.length).toBeGreaterThan(0);
   });
 });
 

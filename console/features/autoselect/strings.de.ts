@@ -23,6 +23,9 @@ export const S: Partial<typeof en> = {
   enabledLabel: 'Automatische Auswahl aktivieren',
   closedManual: 'Deaktiviert: Es gilt die manuelle Auswahl auf der Seite „Modellverbindungen“',
   fallbackManual: (name: string) => `Aktuell verwendet (manueller Rückfall): ${name}`,
+  detailTitle: 'Aktueller Anbieter',
+  nextProbeLabel: 'Nächste Prüfung',
+  strategyNote: 'Wechselregel: Verwendet wird der erste verfügbare Anbieter der aktuellen Modusreihenfolge. Scheitert ein Anbieter so oft in Folge wie die Schwelle, wird er als nicht verfügbar markiert und der nächste übernimmt; nicht verfügbare Anbieter werden stündlich geprüft und stehen nach Erfolg wieder an ihrer Stelle. Mit deaktiviertem Schalter oben gilt durchgehend die manuelle Auswahl. Die Reihenfolge lässt sich durch Ziehen der Karten in der Liste links ändern.',
   footnote: (key: string) => `Reihenfolge und Schwelle liegen in der Backend-Konfiguration und gelten je nach Modus: Verwendet wird der erste verfügbare Anbieter dieser Reihenfolge, nach so vielen Fehlschlägen in Folge übernimmt der nächste. Nicht verfügbare Anbieter werden stündlich geprüft und stehen nach Erfolg wieder an ihrer Stelle. Ist der Schalter oben deaktiviert, bleiben Reihenfolge und Schwelle nur in der Backend-Konfiguration gespeichert und wirken nicht; es gilt die manuelle Auswahl auf der Seite „Modellverbindungen“. Der alte lokale Prototyp (localStorage-Schlüssel: ${key}) wird nur einmal übertragen, solange die Backend-Konfiguration leer ist, und danach nicht mehr gelesen.`,
   loading: 'Laden…',
 };

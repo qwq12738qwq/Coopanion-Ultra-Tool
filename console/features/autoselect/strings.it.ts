@@ -23,6 +23,9 @@ export const S: Partial<typeof en> = {
   enabledLabel: 'Attiva la selezione automatica',
   closedManual: 'Disattiva: vale il passaggio manuale nella pagina «Connessioni modello»',
   fallbackManual: (name: string) => `In uso ora (riserva manuale): ${name}`,
+  detailTitle: 'Provider corrente',
+  nextProbeLabel: 'Prossimo controllo',
+  strategyNote: "Regola di passaggio: è in uso il primo provider disponibile nell'ordine della modalità corrente. Quando un provider fallisce per un numero di volte di seguito pari alla soglia, viene marcato non disponibile e subentra il successivo; i provider non disponibili vengono controllati ogni ora e tornano al loro posto quando superano il controllo. Con l'interruttore in alto disattivato, tutto segue la scelta manuale. Trascina le carte nell'elenco a sinistra per riordinare.",
   footnote: (key: string) => `Ordine e soglia risiedono nella configurazione del backend e valgono per modalità: il primo provider disponibile nell'ordine della modalità corrente è in uso e, dopo quel numero di fallimenti consecutivi, subentra il successivo. I provider non disponibili vengono controllati ogni ora e tornano al loro posto quando superano il controllo. Con l’interruttore in alto disattivato, ordine e soglia restano solo salvati nel backend senza effetto; vale il passaggio manuale nella pagina «Connessioni modello». Il vecchio prototipo locale (chiave localStorage: ${key}) viene migrato una sola volta, solo finché la configurazione del backend è vuota, e non viene più letto.`,
   loading: 'Caricamento…',
 };
