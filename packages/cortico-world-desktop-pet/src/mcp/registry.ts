@@ -34,8 +34,9 @@ export interface McpRegistryOptions {
   /** Restart delays after a crash; only tests pass one. */
   restartDelays?: readonly number[];
   /**
-   * 每次服务调用的生命周期帧（开始、结束各一）。帧的发送失败不影响调用本身：这里吞掉它的异常，
-   * 调用结果与异常原样透传；没有这个回调就不发帧。
+   * 调用与注册表管理操作的生命周期帧：实际开始才发开始帧，结束发 done/fail 收尾；
+   * 被前置校验拒绝的管理操作不发帧。帧的发送失败不影响操作本身：这里吞掉它的异常，
+   * 结果与异常原样透传；没有这个回调就不发帧。
    */
   onCall?: (frame: McpCallFrame) => void;
 }
@@ -53,7 +54,7 @@ export class McpRegistry {
   private startPromise: Promise<void> | null = null;
   /** Set by `stop()`: the owner is discarding the registry, so its later rebuilds are not a change of the World's tools. */
   private stopping = false;
-  /** 服务调用的单调序号；只有 `call()` 自增，管理操作不占号。 */
+  /** 调用与管理操作的单调序号，注册表内共用；被前置校验拒绝的管理操作不占号。 */
   private callSeq = 0;
 
   constructor(private readonly opts: McpRegistryOptions) {}
@@ -105,38 +106,41 @@ export class McpRegistry {
    * Registers a pet service: writes its directory and manifest, starts it, and keeps it only if the
    * handshake and the tool listing both worked. An existing pet service of the same id is replaced;
    * a user-installed one is refused.
-   */  async register(record: McpServiceRecord, opts: { entry?: string; files?: Record<string, string | Uint8Array> } = {}): Promise<McpResult> {
+   */
+  async register(record: McpServiceRecord, opts: { entry?: string; files?: Record<string, string | Uint8Array> } = {}): Promise<McpResult> {
     const problem = this.problemWith(record);
     if (problem) return { ok: false, reason: problem };
     const existing = this.records.get(record.id);
     if (existing?.owner === 'user') {
       return { ok: false, reason: `The service ${record.id} was installed by the user, so it can only be called, not changed.` };
     }
-    if (existing) await this.closeEntry(record.id);
-    const pet: McpServiceRecord = { ...record, owner: 'pet' };
-    try {
-      writePetRecord(this.opts.dir, pet);
-      for (const [name, body] of Object.entries(opts.files ?? {})) writePetFile(this.opts.dir, pet.id, name, body);
-      if (opts.entry) writePetFile(this.opts.dir, pet.id, 'entry.mjs', opts.entry);
-    } catch (err) {
-      removePetDir(this.opts.dir, pet.id);
-      return { ok: false, reason: `Writing the service directory failed: ${message(err)}` };
-    }
-    this.records.set(pet.id, pet);
-    const service = this.newService(pet);
-    this.entries.set(pet.id, { service, tools: [] });
-    await service.start();
-    if (service.state !== 'ready') {
-      // read before closing: `closeEntry` drops the service, and with it the failure it carries
-      const failure = service.failure;
-      await this.closeEntry(pet.id);
-      // The files stay on disk: the bot reads back exactly what it wrote and fixes one line, instead of
-      // writing the whole service again from memory. The next start lists it as unavailable.
+    return this.frameOperation(record.id, 'register', async () => {
+      if (existing) await this.closeEntry(record.id);
+      const pet: McpServiceRecord = { ...record, owner: 'pet' };
+      try {
+        writePetRecord(this.opts.dir, pet);
+        for (const [name, body] of Object.entries(opts.files ?? {})) writePetFile(this.opts.dir, pet.id, name, body);
+        if (opts.entry) writePetFile(this.opts.dir, pet.id, 'entry.mjs', opts.entry);
+      } catch (err) {
+        removePetDir(this.opts.dir, pet.id);
+        return { ok: false, reason: `Writing the service directory failed: ${message(err)}` };
+      }
+      this.records.set(pet.id, pet);
+      const service = this.newService(pet);
+      this.entries.set(pet.id, { service, tools: [] });
+      await service.start();
+      if (service.state !== 'ready') {
+        // read before closing: `closeEntry` drops the service, and with it the failure it carries
+        const failure = service.failure;
+        await this.closeEntry(pet.id);
+        // The files stay on disk: the bot reads back exactly what it wrote and fixes one line, instead of
+        // writing the whole service again from memory. The next start lists it as unavailable.
+        this.rebuild();
+        return { ok: false, reason: `The service ${pet.id} did not start: ${failure ? describeFailure(failure) : 'the process would not run and left no reason'}` };
+      }
       this.rebuild();
-      return { ok: false, reason: `The service ${pet.id} did not start: ${failure ? describeFailure(failure) : 'the process would not run and left no reason'}` };
-    }
-    this.rebuild();
-    return { ok: true, service: this.stateOf(pet) };
+      return { ok: true, service: this.stateOf(pet) };
+    });
   }
 
   /**
@@ -149,15 +153,17 @@ export class McpRegistry {
     if (record.owner !== 'pet') {
       return { ok: false, reason: `The service ${id} was installed by the user, so it can only be called, not changed.` };
     }
-    const state = this.stateOf(record);
-    await this.closeEntry(id);
-    try {
-      removePetDir(this.opts.dir, id);
-    } catch (err) {
-      this.opts.log.warn(`MCP 服务 ${id} 的目录没删干净`, err);
-    }
-    this.rebuild();
-    return { ok: true, service: { ...state, status: 'stopped', tools: [] } };
+    return this.frameOperation(id, 'unregister', async () => {
+      const state = this.stateOf(record);
+      await this.closeEntry(id);
+      try {
+        removePetDir(this.opts.dir, id);
+      } catch (err) {
+        this.opts.log.warn(`MCP 服务 ${id} 的目录没删干净`, err);
+      }
+      this.rebuild();
+      return { ok: true, service: { ...state, status: 'stopped', tools: [] } };
+    });
   }
 
   /** Turns one service on or off; a change of `enabled` is written to disk before it takes effect. */
@@ -192,35 +198,39 @@ export class McpRegistry {
     const problem = this.problemWith(record);
     if (problem) return { ok: false, reason: problem };
     if (this.records.has(record.id)) return { ok: false, reason: `The service ${record.id} is already installed.` };
-    const user: McpServiceRecord = { ...record, owner: 'user' };
-    try {
-      writeRecords(this.opts.dir, [...this.userRecords(), user]);
-    } catch (err) {
-      return { ok: false, reason: `Writing plugins.json failed: ${message(err)}` };
-    }
-    this.records.set(user.id, user);
-    const service = this.newService(user);
-    this.entries.set(user.id, { service, tools: [] });
-    await service.start();
-    this.rebuild();
-    return { ok: true, service: this.stateOf(user) };
+    return this.frameOperation(record.id, 'install', async () => {
+      const user: McpServiceRecord = { ...record, owner: 'user' };
+      try {
+        writeRecords(this.opts.dir, [...this.userRecords(), user]);
+      } catch (err) {
+        return { ok: false, reason: `Writing plugins.json failed: ${message(err)}` };
+      }
+      this.records.set(user.id, user);
+      const service = this.newService(user);
+      this.entries.set(user.id, { service, tools: [] });
+      await service.start();
+      this.rebuild();
+      return { ok: true, service: this.stateOf(user) };
+    });
   }
 
   /** Removes a user-installed service, or a pet service found without its directory. */
   async uninstall(id: string): Promise<McpResult> {
     const record = this.records.get(id);
     if (!record) return { ok: false, reason: `There is no service with id ${id}.` };
-    const state = this.stateOf(record);
-    await this.closeEntry(id);
-    const remaining = this.userRecords().filter((r) => r.id !== id);
-    try {
-      writeRecords(this.opts.dir, remaining);
-      removePetDir(this.opts.dir, id);
-    } catch (err) {
-      return { ok: false, reason: `Removing it failed: ${message(err)}` };
-    }
-    this.rebuild();
-    return { ok: true, service: { ...state, status: 'stopped', tools: [] } };
+    return this.frameOperation(id, 'uninstall', async () => {
+      const state = this.stateOf(record);
+      await this.closeEntry(id);
+      const remaining = this.userRecords().filter((r) => r.id !== id);
+      try {
+        writeRecords(this.opts.dir, remaining);
+        removePetDir(this.opts.dir, id);
+      } catch (err) {
+        return { ok: false, reason: `Removing it failed: ${message(err)}` };
+      }
+      this.rebuild();
+      return { ok: true, service: { ...state, status: 'stopped', tools: [] } };
+    });
   }
 
   /**
@@ -245,6 +255,24 @@ export class McpRegistry {
       return outcome;
     } catch (err) {
       this.emitCall({ t: 'mcp-call', seq, state: 'fail', service: id, tool });
+      throw err;
+    }
+  }
+
+  /**
+   * 在一对开始/结束帧之间执行一次管理操作，与 `call()` 共用 `seq` 计数器，`tool` 填操作名本身。
+   * 调用方已在帧外做完前置校验拒绝（不占号、不发帧）；帧内任何出口都发终态帧：回执成功发 done、
+   * 回执失败发 fail、抛错发 fail 后原样抛出。
+   */
+  private async frameOperation(service: string, tool: string, run: () => Promise<McpResult>): Promise<McpResult> {
+    const seq = ++this.callSeq;
+    this.emitCall({ t: 'mcp-call', seq, state: 'start', service, tool });
+    try {
+      const result = await run();
+      this.emitCall({ t: 'mcp-call', seq, state: result.ok ? 'done' : 'fail', service, tool });
+      return result;
+    } catch (err) {
+      this.emitCall({ t: 'mcp-call', seq, state: 'fail', service, tool });
       throw err;
     }
   }

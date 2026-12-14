@@ -124,16 +124,17 @@ export type McpResult = { ok: true; service: McpServiceState } | { ok: false; re
 export type McpCallOutcome = ToolOutcome;
 
 /**
- * 一次服务调用的生命周期帧：开始一帧，结束一帧（`done` 或 `fail`）。
+ * 一次服务调用或一次实际执行的注册表管理操作的生命周期帧：开始一帧，结束一帧
+ * （`done` 或 `fail`）。被前置校验拒绝的管理操作没有帧；内部自动重启不发帧。
  * `args` 与结果文本是一期之外的扩展位，此帧不携带。
  */
 export type McpCallFrame = {
   t: 'mcp-call';
-  /** 本次调用的序号，注册表内单调递增；并发调用靠它配对开始与结束。 */
+  /** 本次操作的序号，注册表内单调递增；并发操作靠它配对开始与结束。 */
   seq: number;
   state: 'start' | 'done' | 'fail';
   /** 服务 id（注册表里的那条记录），不从工具名的前缀反推。 */
   service: string;
-  /** 服务端的工具名。 */
+  /** 服务端的工具名；管理操作填操作名本身（`register`/`install`/`unregister`/`uninstall`）。 */
   tool: string;
 };
