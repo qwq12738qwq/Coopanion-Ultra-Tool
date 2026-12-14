@@ -15,7 +15,7 @@ import { DESKTOP_PET_DEFAULTS, type DesktopPetConfigSection } from '../../src/co
 import { DesktopPetWorld, type DesktopPetWorldOptions } from '../../src/world.ts';
 import type { McpRegistry } from '../../src/mcp/registry.ts';
 import { writeRecords } from '../../src/mcp/store.ts';
-import type { McpServiceRecord } from '../../src/mcp/types.ts';
+import type { McpNotify, McpServiceRecord } from '../../src/mcp/types.ts';
 import { FakeHost } from '../helpers/fake-host.ts';
 
 const SERVER = fileURLToPath(new URL('./fixtures/server.mjs', import.meta.url));
@@ -146,6 +146,10 @@ describe('{{pet.mcp}}', () => {
     expect(listed).toContain('not enumerated here');
     expect(listed).toContain('through `mcp_call` by service id and bare tool name');
     expect(listed).not.toContain('framework prefixes them');
+    // the protocol note carries the one-line pet/notify shape inside the existing note
+    expect(listed).toContain('pet/notify');
+    expect(listed).toContain('"method":"pet/notify"');
+    expect(listed).toContain('"params":{"text":');
     // no service, owner, state or tool of the fed sets reaches the prefix
     for (const gone of ['svc-alpha', 'Alpha', 'svc-beta', 'Beta', 'mcp_fixture_echo', 'exited with code 1']) {
       expect(listed).not.toContain(gone);
@@ -262,6 +266,8 @@ describe('the four MCP tools', () => {
     expect(description('mcp_register')).toContain('verb-object');
     expect(description('mcp_register')).toContain('logged-in session');
     expect(description('mcp_register')).toContain('any side effects');
+    expect(description('mcp_register')).toContain('pet/notify');
+    expect(description('mcp_register')).toContain('MCP protocol note');
     expect(description('mcp_list')).toContain('Call this before registering a new service');
     expect(description('mcp_call')).toContain('Call `mcp_list` first');
     expect(description('mcp_call')).toContain('not in your tool table individually');
@@ -452,5 +458,108 @@ describe('MCP 模式（世界 handler）', () => {
     expect(ref.mode).toBe('normal');
     expect(host.events).toHaveLength(1);
     expect(host.pushOpts[0]).toEqual({ trigger: 'piggyback' });
+  });
+});
+
+describe('MCP 主动通知（pet/notify → pushDeferred）', () => {
+  /** A started world on a capturing fake host; the fake registry only names the service. */
+  async function notifyWorld(id = 'fixture', name = 'Fixture Service') {
+    const world = makeWorld();
+    const host = new FakeHost();
+    await world.start(host);
+    useRegistry(world, fakeRegistry({ services: [serviceState({ id, name })] }));
+    const send = (notify: McpNotify, serviceId = id): void =>
+      (world as unknown as { onMcpNotify(serviceId: string, notify: McpNotify): void }).onMcpNotify(serviceId, notify);
+    return { world, host, send };
+  }
+
+  const rendered = (host: FakeHost, index = 0): string => host.deferred[index]!.spec.render() as string;
+
+  it('真服务进程经注册表写 pet/notify：world 在 start 时已接线，落一条 debounce 登记', async () => {
+    const mcpDir = tempDir();
+    writeRecords(mcpDir, [{
+      id: 'fixture', owner: 'user', name: 'Fixture Notify',
+      transport: {
+        kind: 'stdio', command: process.execPath,
+        args: [SERVER, '--notify', JSON.stringify({ text: 'something happened', level: 'message' })],
+      },
+      enabled: true, installedAt: new Date().toISOString(),
+    }]);
+    const world = makeWorld({ mcpDir });
+    const host = new FakeHost();
+    await world.start(host);
+    await expect.poll(() => host.deferred.length).toBe(1);
+    expect(host.deferred[0]!.opts).toEqual({ trigger: 'debounce' });
+    expect(host.deferred[0]!.spec.type).toBe('desktop-pet.mcp-notice');
+    expect(host.deferred[0]!.spec.senderKey).toBe('mcp-notice:fixture');
+    expect(host.deferred[0]!.spec.meta).toEqual({ service: 'fixture', level: 'message' });
+    const text = rendered(host);
+    expect(text).toContain('Fixture Notify');
+    expect(text).toContain('fixture');
+    expect(text).toContain('something happened');
+  });
+
+  it('单条 message 通知只登记一次，senderKey 与 meta 带服务 id 和 level', async () => {
+    const { host, send } = await notifyWorld();
+    send({ text: 'one thing', level: 'message' });
+    expect(host.deferred).toHaveLength(1);
+    expect(host.deferred[0]!.opts).toEqual({ trigger: 'debounce' });
+    expect(host.deferred[0]!.spec).toMatchObject({
+      type: 'desktop-pet.mcp-notice',
+      senderKey: 'mcp-notice:fixture',
+      meta: { service: 'fixture', level: 'message' },
+    });
+  });
+
+  it('同服务渲染前 3 条只登记一次，render 列齐 3 条与服务名，渲染后可再登记', async () => {
+    const { host, send } = await notifyWorld();
+    send({ text: 'first notice', level: 'message' });
+    send({ text: 'second notice', level: 'message' });
+    send({ text: 'third notice', level: 'message' });
+    expect(host.deferred).toHaveLength(1);
+    const text = rendered(host);
+    expect(text).toContain('Fixture Service');
+    expect(text).toContain('fixture');
+    for (const line of ['first notice', 'second notice', 'third notice']) expect(text).toContain(line);
+    send({ text: 'after the render', level: 'message' });
+    expect(host.deferred).toHaveLength(2);
+    expect(rendered(host, 1)).toContain('after the render');
+  });
+
+  it('同服务同 key 在待投递期内只记一条', async () => {
+    const { host, send } = await notifyWorld();
+    send({ text: 'kept text', level: 'message', key: 'dup' });
+    send({ text: 'dropped twin', level: 'message', key: 'dup' });
+    expect(host.deferred).toHaveLength(1);
+    const text = rendered(host);
+    expect(text).toContain('kept text');
+    expect(text).not.toContain('dropped twin');
+  });
+
+  it('info 登记为 piggyback，urgent 登记为 flush', async () => {
+    const { host, send } = await notifyWorld();
+    send({ text: 'background item', level: 'info' });
+    send({ text: 'pressing item', level: 'urgent' }, 'other');
+    expect(host.deferred).toHaveLength(2);
+    expect(host.deferred[0]).toMatchObject({
+      opts: { trigger: 'piggyback' },
+      spec: { senderKey: 'mcp-notice:fixture', meta: { service: 'fixture', level: 'info' } },
+    });
+    expect(host.deferred[1]).toMatchObject({
+      opts: { trigger: 'flush' },
+      spec: { senderKey: 'mcp-notice:other', meta: { service: 'other', level: 'urgent' } },
+    });
+  });
+
+  it('超过保留条数时 render 只列最近 5 条并带总数', async () => {
+    const { host, send } = await notifyWorld();
+    for (let i = 1; i <= 7; i++) send({ text: `notice ${i}`, level: 'message' });
+    expect(host.deferred).toHaveLength(1);
+    const text = rendered(host);
+    expect(text.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(5);
+    expect(text).toContain('7');
+    expect(text).not.toContain('notice 1');
+    expect(text).not.toContain('notice 2');
+    expect(text).toContain('notice 7');
   });
 });

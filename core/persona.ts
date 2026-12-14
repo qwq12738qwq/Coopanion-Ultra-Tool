@@ -270,7 +270,7 @@ const TODO_BLOCKED = /⏸|blocked:/i;
 const PRIVILEGE_EVENT_TYPES: readonly string[] = ['coopanion.alarm'];
 /** 插话事件类型;envelope.meta.priority===true 时同为优先事件(meta 路径见 EventEnvelope.meta)。 */
 const PRIVILEGE_MESSAGE_TYPE = 'desktop-pet.message';
-/** MCP 通知事件类型(占位:生产端通知协议桥后续接入);恒为优先事件,不要求 meta.priority。 */
+/** MCP 通知事件类型;非 info 级恒为优先事件、不要求 meta.priority,info 级只随批进主会话、不进旁路。 */
 const PRIVILEGE_MCP_NOTICE_TYPE = 'desktop-pet.mcp-notice';
 /** 特权旁路 fork 的 session id;fork 工具执行上下文 role 即此值,世界侧据此认来源。 */
 const NOTICE_SESSION = 'notice';
@@ -913,7 +913,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       if (!wasBusy || this.noticeForkInFlight) return;
       const hits = events.filter((e) => PRIVILEGE_EVENT_TYPES.includes(e.type)
         || (e.type === PRIVILEGE_MESSAGE_TYPE && e.meta?.priority === true)
-        || e.type === PRIVILEGE_MCP_NOTICE_TYPE);
+        || (e.type === PRIVILEGE_MCP_NOTICE_TYPE && e.meta?.level !== 'info'));
       if (!hits.length || !this.core) return;
       if (!this.mainToolsSource) this.declareSessions();
       try {

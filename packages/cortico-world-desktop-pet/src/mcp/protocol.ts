@@ -3,8 +3,9 @@
  *
  * The protocol surface is only what a tools-only client needs: `initialize` (then
  * `notifications/initialized`), `tools/list` with `nextCursor` paging, and `tools/call`.
- * Requests carry increasing ids and are paired by id; notifications and server requests are
- * answered or dropped. Every request has a deadline (120 s unless the caller passes one) and can
+ * Requests carry increasing ids and are paired by id; `pet/notify` notifications are cleaned and
+ * forwarded to `onNotify`, other notifications are dropped, and server requests are answered.
+ * Every request has a deadline (120 s unless the caller passes one) and can
  * be cut short by an `AbortSignal`. When the child exits, every request still in flight is
  * rejected and the owner is told, once.
  *
@@ -14,6 +15,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
 import type { Logger } from 'cortico/core/types.ts';
+import type { McpNotify, McpNotifyLevel } from './types.ts';
 
 /** The protocol revision this client asks for. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -35,6 +37,12 @@ export const STDERR_KEEP_BYTES = 4096;
 const STDERR_LINE_MAX = 400;
 /** How long the tail waits for stderr to reach EOF after the child exits. */
 const STDERR_DRAIN_MS = 250;
+/** The notification method a service uses to wake the conversation on its own. */
+export const PET_NOTIFY_METHOD = 'pet/notify';
+/** Characters of one `pet/notify` text kept; the rest is cut. */
+export const PET_NOTIFY_TEXT_MAX = 1000;
+/** Characters of one `pet/notify` deduplication key kept; the rest is cut. */
+export const PET_NOTIFY_KEY_MAX = 128;
 
 export class McpRpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: unknown) {
@@ -76,6 +84,11 @@ export interface McpConnectionOptions {
   timeoutMs?: number;
   /** What the server sees in `initialize`; defaults name the World. */
   clientInfo?: { name: string; version: string };
+  /**
+   * Called with each cleaned `pet/notify` notification the server writes. A listener that
+   * throws is logged and swallowed, so it cannot break the child or any call in flight.
+   */
+  onNotify?: (notify: McpNotify) => void;
 }
 
 export interface McpRequestOptions {
@@ -96,6 +109,20 @@ interface Pending {
   resolve: (value: Record<string, unknown>) => void;
   reject: (err: Error) => void;
   cleanup: () => void;
+}
+
+/**
+ * One `pet/notify` params value as a notification, or null when it carries no usable text:
+ * `text` must be a non-blank string and is cut at `PET_NOTIFY_TEXT_MAX`; an unknown or missing
+ * `level` falls back to `message`; a non-string or empty `key` is left off, a long one is cut.
+ */
+function petNotifyOf(params: unknown): McpNotify | null {
+  if (!params || typeof params !== 'object') return null;
+  const p = params as Record<string, unknown>;
+  if (typeof p.text !== 'string' || !p.text.trim()) return null;
+  const level: McpNotifyLevel = p.level === 'info' || p.level === 'message' || p.level === 'urgent' ? p.level : 'message';
+  const key = typeof p.key === 'string' && p.key !== '' ? p.key.slice(0, PET_NOTIFY_KEY_MAX) : undefined;
+  return { text: p.text.slice(0, PET_NOTIFY_TEXT_MAX), level, ...(key !== undefined ? { key } : {}) };
 }
 
 export class McpConnection {
@@ -278,8 +305,24 @@ export class McpConnection {
     const id = typeof msg.id === 'number' || typeof msg.id === 'string' ? msg.id : null;
     const method = typeof msg.method === 'string' ? msg.method : null;
     if (method !== null) {
-      // A notification has no id and is dropped; a server request gets method-not-found so it does not wait.
-      if (id !== null) this.send({ jsonrpc: '2.0', id, error: { code: -32601, message: `unsupported method ${method}` } });
+      // A notification has no id: `pet/notify` is forwarded, the rest are dropped. A server
+      // request gets method-not-found so it does not wait.
+      if (id !== null) {
+        this.send({ jsonrpc: '2.0', id, error: { code: -32601, message: `unsupported method ${method}` } });
+        return;
+      }
+      if (method === PET_NOTIFY_METHOD) {
+        const notify = petNotifyOf(msg.params);
+        if (!notify) {
+          this.opts.log.warn('MCP server sent a pet/notify without usable text; dropped');
+          return;
+        }
+        try {
+          this.opts.onNotify?.(notify);
+        } catch (err) {
+          this.opts.log.error('an MCP notify listener threw', err);
+        }
+      }
       return;
     }
     if (id === null) {

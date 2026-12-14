@@ -15,7 +15,7 @@ import {
   absolutizeArgs, isServiceId, readPetRecord, readRecords, removePetDir, secretKey as secretName, serviceDir, writePetFile,
   writePetRecord, writeRecords,
 } from './store.ts';
-import type { McpCallFrame, McpResult, McpServiceRecord, McpServiceState, McpToolInfo, McpToolView, PluginState } from './types.ts';
+import type { McpCallFrame, McpNotify, McpResult, McpServiceRecord, McpServiceState, McpToolInfo, McpToolView, PluginState } from './types.ts';
 
 export interface McpRegistryOptions {
   /** The MCP directory, already resolved by the embedding app. */
@@ -39,6 +39,11 @@ export interface McpRegistryOptions {
    * 结果与异常原样透传；没有这个回调就不发帧。
    */
   onCall?: (frame: McpCallFrame) => void;
+  /**
+   * Called with the writing service's id for each `pet/notify` notification a service process
+   * writes on its own. Like `onCall`, a sink that throws loses only that notification.
+   */
+  onNotify?: (serviceId: string, notify: McpNotify) => void;
 }
 
 /** One service and the tools it contributed to the last build. */
@@ -286,6 +291,15 @@ export class McpRegistry {
     }
   }
 
+  /** 转发一条服务通知；接收方的失败只丢这一条，不影响服务与其余调用。 */
+  private emitNotify(serviceId: string, notify: McpNotify): void {
+    try {
+      this.opts.onNotify?.(serviceId, notify);
+    } catch {
+      // 通知送不出去只丢这一条
+    }
+  }
+
   /** The value key of a declared secret, `mcp.<id>.<NAME>`; the value itself is kept by the World. */
   secretKey(id: string, name: string): string {
     return secretName(id, name);
@@ -343,6 +357,7 @@ export class McpRegistry {
       ...(this.opts.startTimeoutMs !== undefined ? { startTimeoutMs: this.opts.startTimeoutMs } : {}),
       ...(this.opts.restartDelays ? { restartDelays: this.opts.restartDelays } : {}),
       onChange: () => this.rebuild(),
+      onNotify: (serviceId, notify) => this.emitNotify(serviceId, notify),
     });
   }
 

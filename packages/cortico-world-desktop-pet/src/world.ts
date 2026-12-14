@@ -62,6 +62,7 @@ import { PackImporter } from './pack-import.ts';
 import { dressTable, planSettings, sayScale, type SettingChange } from './self.ts';
 import { FIREWORKS_WORD, MODEL_TEXT, type McpServiceLine, type ModelLanguage, type ModelText, type NoPortrait } from './model-text.ts';
 import { installPackage, isServiceId, McpRegistry, moveMcpDir, rearrangeMcpDir, type McpServiceRecord, type McpServiceState, type McpToolView } from './mcp/index.ts';
+import type { McpNotify, McpNotifyLevel } from './mcp/types.ts';
 
 /** The console panels, titled in `language`. */
 function desktopPetPanelDecls(language: Language = 'zh'): WorldPanelDecl[] {
@@ -161,6 +162,25 @@ const serviceIdFor = (spec: string): string => {
 
 /** Longest an MCP service gets to handshake and list its tools before it is taken as failed. */
 const MCP_START_TIMEOUT_MS = 15_000;
+/** The event type a service's own `pet/notify` notifications arrive under. */
+const MCP_NOTICE_TYPE = 'desktop-pet.mcp-notice';
+/** Notices kept per service for one render; newer ones roll the oldest out, the count stays. */
+const MCP_NOTICE_KEEP = 5;
+/** The delivery trigger each notify level registers its deferred event with. */
+const MCP_NOTICE_TRIGGERS: Readonly<Record<McpNotifyLevel, TriggerMode>> = {
+  info: 'piggyback', message: 'debounce', urgent: 'flush',
+};
+/** One service's notices since the last render drained them. */
+interface PendingMcpNotices {
+  /** The service's current name, for the render's first line. */
+  name: string;
+  /** The latest `MCP_NOTICE_KEEP` texts, oldest first. */
+  texts: string[];
+  /** Deduplication keys already counted in this pending batch. */
+  keys: Set<string>;
+  /** Notices counted in this batch, including ones already rolled out of `texts`. */
+  total: number;
+}
 /** The tool names this World declares itself, MCP apart; a service tool may not take one of them. */
 const OWN_TOOL_NAMES: ReadonlySet<string> = new Set([...petToolDecls().map((d) => d.name), ...CUA_TOOL_DECLS.map((d) => d.name), ...CUA_OFF_TOOL_DECLS.map((d) => d.name)]);
 
@@ -170,7 +190,7 @@ const OWN_TOOL_NAMES: ReadonlySet<string> = new Set([...petToolDecls().map((d) =
  * the list-then-call path and, for registering, the shape a new service is asked to follow.
  */
 const MCP_META_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  mcp_register: 'Development mode only: registering a service is unavailable in normal MCP mode. Register an MCP service of your own, or replace one you registered before; at least one file is required, files go under the id\'s own directory (`index.mjs` runs as `node index.mjs` unless a transport is given), and the call succeeds only once the service answers a tool listing. One service per external system. Name each tool verb-object style, and describe it with its source, whether it needs a logged-in session, its input, its output and any side effects. The receipt names the service and its tools, callable from the next turn; a failure gives the service\'s own words so the code can be corrected and registered again. An id the person installed is refused.',
+  mcp_register: 'Development mode only: registering a service is unavailable in normal MCP mode. Register an MCP service of your own, or replace one you registered before; at least one file is required, files go under the id\'s own directory (`index.mjs` runs as `node index.mjs` unless a transport is given), and the call succeeds only once the service answers a tool listing. One service per external system. Name each tool verb-object style, and describe it with its source, whether it needs a logged-in session, its input, its output and any side effects. The receipt names the service and its tools, callable from the next turn; a failure gives the service\'s own words so the code can be corrected and registered again. An id the person installed is refused. A service may also wake the conversation while it runs with a `pet/notify` notification; the wording is in the MCP protocol note in the system prompt.',
   mcp_list: 'List the MCP services: id and name, who installed each, whether it is running or failed and why, and each tool with its parameters (name, short type, * for required) and its description\'s first line. Call this before registering a new service to see what already exists. A service\'s tools are not in your tool table individually; call them with `mcp_call` by service id, tool name and arguments.',
   mcp_call: 'Call `mcp_list` first to find the service id, tool name and parameters, then call the tool here with id, tool and args. A service\'s tools are not in your tool table individually; `mcp_call` is how they are called. The receipt is what the service returned, or why it could not be called: no such service, no such tool, the service is not running, or it did not answer in time.',
 };
@@ -637,6 +657,10 @@ export class DesktopPetWorld implements World {
   private readonly mcpDir: string | null;
   /** Key values for services, read through the deployment's secret store at each use. */
   private readonly mcpSecret: (name: string) => string;
+  /** Notices each service sent since a render last drained them, by service id. */
+  private readonly mcpNotices = new Map<string, PendingMcpNotices>();
+  /** `${serviceId}:${level}` pairs whose deferred render is still queued; rendering clears its pair. */
+  private readonly mcpNoticeArmed = new Set<string>();
   private phase: RunPhase | null = null;
   /** The person's messages (typed, spoken) not yet delivered to the bot, by cursor. */
   private readonly pendingChat = new Set<number>();
@@ -2554,6 +2578,8 @@ export class DesktopPetWorld implements World {
    */
   private async startMcp(host: WorldHost): Promise<void> {
     if (!this.mcpDir) return;
+    this.mcpNotices.clear();
+    this.mcpNoticeArmed.clear();
     this.migrateMcp(host.log);
     this.rearrangeMcp(host.log);
     try {
@@ -2571,12 +2597,71 @@ export class DesktopPetWorld implements World {
         onChange: () => this.reloadTools(),
         // 服务调用的生命周期帧走独立通道发给桌宠页；页没连上时 `sendPet` 只回 false，不影响调用
         onCall: (frame) => { this.server.sendPet(frame); },
+        // a service's own pet/notify notices become deferred events for the bot
+        onNotify: (serviceId, notify) => this.onMcpNotify(serviceId, notify),
       });
       await this.mcp.start();
     } catch (err) {
       this.log?.warn('MCP 服务没有启动,本次没有 MCP 工具', err);
       this.mcp = null;
     }
+  }
+
+  /**
+   * One service's own `pet/notify`, accumulated per service until a render drains it: the latest
+   * `MCP_NOTICE_KEEP` texts roll, the total keeps counting, and a repeated `key` within the
+   * pending batch is counted once. The first notice of a service and level registers one deferred
+   * event; further notices of that pair ride on its render instead of registering again.
+   */
+  private onMcpNotify(serviceId: string, notify: McpNotify): void {
+    const host = this.host;
+    if (!host) return;
+    let bucket = this.mcpNotices.get(serviceId);
+    if (!bucket) {
+      bucket = { name: serviceId, texts: [], keys: new Set(), total: 0 };
+      this.mcpNotices.set(serviceId, bucket);
+    }
+    bucket.name = this.serviceState(serviceId)?.name ?? serviceId;
+    if (notify.key !== undefined) {
+      if (bucket.keys.has(notify.key)) return;
+      bucket.keys.add(notify.key);
+    }
+    bucket.texts.push(notify.text);
+    if (bucket.texts.length > MCP_NOTICE_KEEP) bucket.texts.shift();
+    bucket.total += 1;
+    const armedKey = `${serviceId}:${notify.level}`;
+    if (this.mcpNoticeArmed.has(armedKey)) return;
+    this.mcpNoticeArmed.add(armedKey);
+    try {
+      host.pushDeferred({
+        type: MCP_NOTICE_TYPE,
+        senderKey: `mcp-notice:${serviceId}`,
+        meta: { service: serviceId, level: notify.level },
+        render: () => this.renderMcpNotices(serviceId, armedKey),
+      }, { trigger: MCP_NOTICE_TRIGGERS[notify.level] });
+    } catch (err) {
+      this.mcpNoticeArmed.delete(armedKey);
+      this.log?.warn(`MCP 通知没能登记:${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * The accumulated notices of one service as one event text: the service named on the first
+   * line, its texts verbatim below, and the total when some have already rolled out. Rendering
+   * drains the bucket and clears the registration mark, so the next notice registers afresh;
+   * a bucket another level's render already drained renders nothing.
+   */
+  private renderMcpNotices(serviceId: string, armedKey: string): string | null {
+    this.mcpNoticeArmed.delete(armedKey);
+    const bucket = this.mcpNotices.get(serviceId);
+    if (!bucket) return null;
+    this.mcpNotices.delete(serviceId);
+    if (!bucket.texts.length) return null;
+    const label = bucket.name && bucket.name !== serviceId ? `${bucket.name} (${serviceId})` : serviceId;
+    const head = bucket.total > bucket.texts.length
+      ? `MCP service ${label} sent ${bucket.total} notices in total; the latest ${bucket.texts.length}:`
+      : `MCP service ${label} sent:`;
+    return [head, ...bucket.texts.map((text) => `- ${text}`)].join('\n');
   }
 
   /**

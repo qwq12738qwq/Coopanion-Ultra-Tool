@@ -12,6 +12,8 @@
  *   --notify-only     answer every request with a notification and no result, as a server that
  *                     never writes a response does
  *   --no-list         answer `initialize`, then drop every `tools/list`
+ *   --notify JSON     after answering `initialize`, write one `pet/notify` notification
+ *                     whose params are the given JSON object
  *
  * Tools: echo, `read file` (a name needing normalization), image, fail, slow (arguments { ms }), boom
  * (exits the process), never (no answer).
@@ -174,6 +176,14 @@ lines.on('line', (line) => {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'fixture-server', version: '1.0.0' },
     });
+    const notifyParams = value('notify');
+    if (notifyParams !== undefined) {
+      try {
+        notify('pet/notify', JSON.parse(notifyParams));
+      } catch {
+        process.stderr.write('--notify value is not JSON\n');
+      }
+    }
     return;
   }
   if (method === 'tools/list') return flag('no-list') ? undefined : listTools(id, params);

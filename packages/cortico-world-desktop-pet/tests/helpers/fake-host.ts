@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LogBlobStore } from 'cortico/core/blobs.ts';
-import type { BlobRef, EventEnvelope, EventRangeQuery, WorldHost, PushOptions } from 'cortico/core/types.ts';
+import type { BlobRef, DeferredEventSpec, EventEnvelope, EventRangeQuery, TriggerMode, WorldHost, PushOptions } from 'cortico/core/types.ts';
 
 export class FakeHost implements WorldHost {
   /** 投递给 bot 的事件。 */
@@ -15,7 +15,17 @@ export class FakeHost implements WorldHost {
   /** 只落库、不投递的事件。 */
   stored: EventEnvelope[] = [];
   private all: EventEnvelope[] = [];
-  pushDeferred(): void {}
+  /** pushDeferred 登记的项，按登记顺序；render 由测试显式调用，模拟投递时渲染。 */
+  deferred: Array<{
+    spec: Pick<DeferredEventSpec, 'type' | 'senderKey' | 'meta' | 'render'>;
+    opts?: { trigger?: TriggerMode };
+  }> = [];
+  pushDeferred(
+    spec: Pick<DeferredEventSpec, 'type' | 'senderKey' | 'meta' | 'render'>,
+    opts?: { trigger?: TriggerMode },
+  ): void {
+    this.deferred.push({ spec, opts });
+  }
   store = {
     get: (cursor: number) => this.all.find((e) => e.cursor === cursor),
     latestCursor: () => this.all.length,

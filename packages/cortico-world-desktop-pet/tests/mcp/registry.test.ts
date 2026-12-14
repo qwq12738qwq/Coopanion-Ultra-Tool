@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpRegistry } from '../../src/mcp/registry.ts';
 import { secretKey, writeRecords } from '../../src/mcp/store.ts';
-import type { McpServiceRecord, McpServiceState } from '../../src/mcp/types.ts';
+import type { McpNotify, McpServiceRecord, McpServiceState } from '../../src/mcp/types.ts';
 import { RecordingLogger } from './helpers.ts';
 
 const SERVER = fileURLToPath(new URL('./fixtures/server.mjs', import.meta.url));
@@ -35,7 +35,10 @@ function record(patch: Partial<McpServiceRecord> = {}): McpServiceRecord {
   };
 }
 
-function makeRegistry(dir: string, opts: { taken?: string[]; secret?: (name: string) => string; restartDelays?: readonly number[] } = {}) {
+function makeRegistry(dir: string, opts: {
+  taken?: string[]; secret?: (name: string) => string; restartDelays?: readonly number[];
+  onNotify?: (serviceId: string, notify: McpNotify) => void;
+} = {}) {
   const taken = new Set(opts.taken ?? []);
   const registry = new McpRegistry({
     dir,
@@ -43,6 +46,7 @@ function makeRegistry(dir: string, opts: { taken?: string[]; secret?: (name: str
     toolNameTaken: (name) => taken.has(name),
     ...(opts.secret ? { secret: opts.secret } : {}),
     ...(opts.restartDelays ? { restartDelays: opts.restartDelays } : {}),
+    ...(opts.onNotify ? { onNotify: opts.onNotify } : {}),
   });
   registries.push(registry);
   return registry;
@@ -411,6 +415,28 @@ describe('注册表：安装与启停', () => {
     const on = await registry.setEnabled('fixture', true);
     expect(on.ok).toBe(true);
     expect(byId(registry.services(), 'fixture').status).toBe('ready');
+  });
+});
+
+describe('注册表：通知转发', () => {
+  it('假服务进程写 pet/notify 时按各自的服务 id 转发，两个服务互不串扰', async () => {
+    const dir = mcpDir();
+    const notifying = (id: string, name: string, params: Record<string, unknown>): McpServiceRecord => record({
+      id, name,
+      transport: { kind: 'stdio', command: process.execPath, args: [SERVER, '--notify', JSON.stringify(params)] },
+    });
+    writeRecords(dir, [
+      notifying('alpha', 'Alpha', { text: 'alpha news', level: 'urgent', key: 'a1' }),
+      notifying('beta', 'Beta', { text: 'beta news', level: 'info' }),
+    ]);
+    const seen: Array<[string, McpNotify]> = [];
+    const registry = makeRegistry(dir, { onNotify: (serviceId, notify) => seen.push([serviceId, notify]) });
+    await registry.start();
+    await expect.poll(() => seen.length).toBe(2);
+    expect([...seen].sort((a, b) => a[0].localeCompare(b[0]))).toEqual([
+      ['alpha', { text: 'alpha news', level: 'urgent', key: 'a1' }],
+      ['beta', { text: 'beta news', level: 'info' }],
+    ]);
   });
 });
 

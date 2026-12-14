@@ -12,7 +12,7 @@ import type { Logger, ToolOutcome } from 'cortico/core/types.ts';
 import { outcomeOf } from './adapter.ts';
 import { McpAbortedError, McpConnection, McpExitedError, McpRpcError, McpTimeoutError, REQUEST_TIMEOUT_MS } from './protocol.ts';
 import { secretKey } from './store.ts';
-import type { McpCallResult, McpFailure, McpFailureStep, McpServiceRecord, McpToolInfo, PluginState } from './types.ts';
+import type { McpCallResult, McpFailure, McpFailureStep, McpNotify, McpServiceRecord, McpToolInfo, PluginState } from './types.ts';
 
 /** Delays before each restart after a crash; three of them, then the service stays in error. */
 export const RESTART_DELAYS_MS = [1000, 2000, 4000] as const;
@@ -36,6 +36,8 @@ export interface McpServiceOptions {
   restartDelays?: readonly number[];
   /** Called after the state or the tool list changed, for a registry that caches both. */
   onChange?: () => void;
+  /** Called with this service's id for each `pet/notify` notification its process writes. */
+  onNotify?: (serviceId: string, notify: McpNotify) => void;
 }
 
 export class McpService {
@@ -110,6 +112,7 @@ export class McpService {
       env,
       log: this.opts.log,
       timeoutMs: this.opts.timeoutMs ?? REQUEST_TIMEOUT_MS,
+      onNotify: (notify) => this.opts.onNotify?.(this.record.id, notify),
     });
     connection.onExit((reason) => this.crashed(connection, reason));
     this.connection = connection;

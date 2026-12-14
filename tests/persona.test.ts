@@ -1184,6 +1184,15 @@ describe('特权旁路 fork', () => {
     expect(opts.stopWhen?.()).toBe(false);
   });
 
+  it('mcp-notice info 级忙时不叉（只随批进主会话），message 级忙时照常叉', () => {
+    const f = forkPersona();
+    f.goBusy();
+    f.deliver([{ type: 'desktop-pet.mcp-notice', origin: 'external', ts: '2026-12-13T10:02:30+08:00', text: '[mcp] background', meta: { service: 'weather', level: 'info' } }]);
+    expect(f.forks).toHaveLength(0);
+    f.deliver([{ type: 'desktop-pet.mcp-notice', origin: 'external', ts: '2026-12-13T10:03:30+08:00', text: '[mcp] pressing', meta: { service: 'weather', level: 'message' } }]);
+    expect(f.forks).toHaveLength(1);
+  });
+
   it('mcp-notice 无 meta.service 时 fork 仍含 mcp_call 且任意服务放行', async () => {
     const f = forkPersona();
     f.goBusy();
