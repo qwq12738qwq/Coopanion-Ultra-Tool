@@ -333,3 +333,10 @@ export {
 } from './vendors.ts';
 export { VENDOR_ICONS } from './icons.ts';
 export { CHATGPT_PROVIDER, SIGN_IN_PANEL, USAGE_LIMIT, chatgptModule, signedIn, usageLimited } from './chatgpt/index.ts';
+export {
+  AUTOSELECT_DEFAULT_PROBE_MS, AUTOSELECT_DEFAULT_THRESHOLD, AutoSelectSelector,
+  createAutoSelect, isAutoSelectFailure, parseAutoSelectOrder,
+  type AutoSelectConfig, type AutoSelectDeps, type AutoSelectMode, type AutoSelectProbeResult,
+  type AutoSelectProviderState, type AutoSelectSnapshot, type AutoSelectTarget,
+} from './autoselect.ts';
+export { testEndpoint, type ConnectResult, type WebUiCall } from './connect.ts';

@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: '一般模式',
   modeDev: '開發模式',
   thresholdLabel: '連續失敗幾次後跳過',
-  thresholdHint: '同一個供應商連續失敗達到這個次數，就跳過它改用下一個。只保存數值，接後端後生效。',
+  thresholdHint: '同一個供應商連續失敗達到這個次數，就跳過它改用下一個。',
   orderTitle: (mode: string) => `${mode}優先順序`,
   usingNow: (name: string) => `目前使用：${name}`,
   emptyList: '清單為空：尚未加入任何供應商，請從下方「未加入」區加入。',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: '下移',
   dragReorder: '拖動排序',
   loadFailed: (msg: string) => `供應商清單讀取失敗：${msg}`,
-  footnote: (key: string) => `原型頁：僅預覽供應商排序，不改變供應商配置，接後端後生效——連續失敗達到上述次數時順延到下一個供應商，每小時探測恢復，探測由後端執行、前端只讀狀態。排序與次數僅存本機瀏覽器（localStorage 鍵：${key}）。`,
+  backendFailed: (msg: string) => `後端配置同步失敗：${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `後端標記失效：連續失敗 ${failures} 次${error ? `，${error}` : ''}${nextProbe ? `，${nextProbe} 再探測` : ''}`,
+  footnote: (key: string) => `順序與次數保存在後端配置，按目前模式順序生效：目前使用第一個可用供應商，連續失敗達到次數時順延到下一個；失效供應商每小時探測一次，恢復後回到原來的位置。本機舊原型（localStorage 鍵：${key}）只在後端配置為空時一次性遷移，之後不再讀取。`,
   loading: '載入中…',
 };

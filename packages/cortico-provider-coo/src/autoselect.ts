@@ -1,0 +1,306 @@
+/**
+ * 自动选择：按当前模式的供应商优先序逐个尝试供应商的包装层。某个供应商连续失败达到阈值后
+ * 标记失效，同一请求透明地换到下一个供应商继续；失效供应商按探测间隔复用连接测试恢复，
+ * 恢复后计数清零、位置不变，优先级自然恢复。没有配置顺序（空）时直通调用方给的默认目标，
+ * 行为与不装此层一致。
+ *
+ * 失败口径与供应商层重试（`retryRespond` in index.ts）相同：只数 `GenerationError` 且状态为
+ * 0（传输断开）、429 或 ≥500 的失败；单供应商内部先耗尽它自己的传输重试，整次耗尽计一次。
+ * 非重试类错误（4xx 业务错误等）原样抛出，不计数、不顺延。信号中断不计数。
+ *
+ * 透明顺延只在该次尝试尚未向调用方送出任何流式事件时发生：已经送出内容的请求换供应商会
+ * 重复生成并可能重复执行已派发的工具调用，故直接抛出原错误，由上层重提交时改走下一个
+ * 未失效供应商。
+ */
+import { GenerationError, type GenerateOptions, type Generation } from 'cortico/core/generation.ts';
+import type { ModelSpec } from 'cortico/core/types.ts';
+import type { Request } from 'cortico/protocol/open-responses/index.ts';
+
+/** 同一供应商连续失败多少次标记失效；前端配置的缺省值。 */
+export const AUTOSELECT_DEFAULT_THRESHOLD = 3;
+/** 失效供应商的缺省探测间隔（60 分钟）。 */
+export const AUTOSELECT_DEFAULT_PROBE_MS = 60 * 60_000;
+
+/** 自动选择的双模式：与装配层共享的 MCP 模式同名。 */
+export type AutoSelectMode = 'normal' | 'dev';
+
+/** 一个可尝试的供应商：名字、该条目自己的模型配置、指向它的应答函数。 */
+export interface AutoSelectTarget {
+  name: string;
+  /** 条目的 `spec`；缺失或没有模型名的条目不参与尝试。 */
+  spec?: ModelSpec;
+  respond(request: Request, options?: GenerateOptions): Promise<Generation>;
+}
+
+/** 实时读取的自动选择配置；每次请求与每次探测调度时现读。 */
+export interface AutoSelectConfig {
+  normalOrder: string[];
+  devOrder: string[];
+  threshold: number;
+  probeMs: number;
+}
+
+/** 探测结果：布尔或带原因的对象（连接测试的回执形状）。 */
+export type AutoSelectProbeResult = boolean | { ok: boolean; why?: string | null };
+
+export interface AutoSelectDeps {
+  mode: () => AutoSelectMode;
+  config: () => AutoSelectConfig;
+  /** 按名解析供应商；解析不到或条目无模型时返回 undefined，该名字被跳过。 */
+  target: (name: string) => AutoSelectTarget | undefined;
+  /** 未配置顺序时的直通目标（即当前活跃端点的路由器）。 */
+  fallback: (request: Request, options?: GenerateOptions) => Promise<Generation>;
+  /** 现成连接测试对失效供应商的复探；返回恢复与否及原因。 */
+  probe: (name: string) => Promise<AutoSelectProbeResult>;
+  now?: () => number;
+  warn?: (message: string, err?: unknown) => void;
+}
+
+/** 状态面里一个供应商的读数。 */
+export interface AutoSelectProviderState {
+  name: string;
+  failures: number;
+  invalid: boolean;
+  lastError: string | null;
+  lastStatus: number | null;
+  nextProbeAt: string | null;
+}
+
+/** 状态面：前端读取的最小面（计数、是否失效、错误摘要、下次探测时刻）。 */
+export interface AutoSelectSnapshot {
+  enabled: boolean;
+  mode: AutoSelectMode;
+  threshold: number;
+  probeMs: number;
+  current: string | null;
+  providers: AutoSelectProviderState[];
+}
+
+interface ProviderHealth {
+  failures: number;
+  invalid: boolean;
+  error: unknown;
+  summary: string | null;
+  status: number | null;
+  nextProbeAtMs: number | null;
+}
+
+/** 一次可计数的供应商失败：传输断开（0）、限流（429）与服务端错误（5xx），与供应商层重试同口径。 */
+export function isAutoSelectFailure(err: unknown): boolean {
+  return err instanceof GenerationError && (err.status === 0 || err.status === 429 || err.status >= 500);
+}
+
+/** 逗号串解析为供应商名列表：去空白、丢空项、按首次出现去重；非字符串读为空列表。 */
+export function parseAutoSelectOrder(raw: unknown): string[] {
+  if (typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(',')) {
+    const name = part.trim();
+    if (name && !seen.has(name)) { seen.add(name); out.push(name); }
+  }
+  return out;
+}
+
+const saneThreshold = (value: number): number =>
+  Number.isFinite(value) && value >= 1 ? Math.floor(value) : AUTOSELECT_DEFAULT_THRESHOLD;
+
+const saneProbeMs = (value: number): number =>
+  Number.isFinite(value) && value >= 1 ? Math.floor(value) : AUTOSELECT_DEFAULT_PROBE_MS;
+
+/** 上次错误短摘要：`HTTP 状态 原因`，原因取上游正文的 `error.message`，截断到 160 字。 */
+function errorSummary(err: unknown): { summary: string; status: number | null } {
+  if (!(err instanceof GenerationError)) {
+    return { summary: (err instanceof Error ? err.message : String(err)).slice(0, 160), status: null };
+  }
+  let said = err.body.trim();
+  try {
+    const body = JSON.parse(said) as { error?: { message?: unknown }; message?: unknown };
+    const message = body.error?.message ?? body.message;
+    if (typeof message === 'string') said = message;
+  } catch { /* not JSON: the body as it came */ }
+  const reason = (said || err.message).replace(/\s+/g, ' ').trim().slice(0, 160);
+  return { summary: err.status ? `HTTP ${err.status} ${reason}`.trim() : reason, status: err.status };
+}
+
+export class AutoSelectSelector {
+  private readonly health = new Map<string, ProviderHealth>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private probing = false;
+  private stopped = false;
+
+  constructor(private readonly deps: AutoSelectDeps) {}
+
+  private now(): number { return this.deps.now?.() ?? Date.now(); }
+
+  private stateOf(name: string): ProviderHealth {
+    let health = this.health.get(name);
+    if (!health) {
+      health = { failures: 0, invalid: false, error: null, summary: null, status: null, nextProbeAtMs: null };
+      this.health.set(name, health);
+    }
+    return health;
+  }
+
+  private orderFor(mode: AutoSelectMode, cfg: AutoSelectConfig): string[] {
+    const raw = mode === 'dev' ? cfg.devOrder : cfg.normalOrder;
+    return [...new Set(raw.map((n) => n.trim()).filter(Boolean))];
+  }
+
+  /** 按当前模式顺序尝试各供应商；无配置顺序时直通默认目标。 */
+  async respond(request: Request, options?: GenerateOptions): Promise<Generation> {
+    // 诊断请求（连接测试、传输层比较请求）不经此层计数：它们指定了自己的目标端点。
+    if (options?.diagnostic) return this.deps.fallback(request, options);
+    const cfg = this.deps.config();
+    const order = this.orderFor(this.deps.mode(), cfg);
+    if (!order.length) return this.deps.fallback(request, options);
+    const threshold = saneThreshold(cfg.threshold);
+    let lastError: unknown = null;
+    for (const name of order) {
+      const health = this.stateOf(name);
+      if (health.invalid) continue;
+      const target = this.deps.target(name);
+      if (!target?.spec?.model) continue;
+      let streamed = 0;
+      const onEvent = options?.onEvent
+        ? (event: Parameters<NonNullable<GenerateOptions['onEvent']>>[0]): void => { streamed++; options.onEvent?.(event); }
+        : undefined;
+      try {
+        const answered = await target.respond(
+          { ...request, model: target.spec.model },
+          { ...options, nativeSpec: target.spec, onEvent },
+        );
+        health.failures = 0;
+        health.error = null;
+        health.summary = null;
+        health.status = null;
+        health.nextProbeAtMs = null;
+        return answered;
+      } catch (err) {
+        if (options?.signal?.aborted || !isAutoSelectFailure(err)) throw err;
+        health.failures++;
+        health.error = err;
+        const { summary, status } = errorSummary(err);
+        health.summary = summary;
+        health.status = status;
+        lastError = err;
+        if (health.failures < threshold) throw err;
+        health.invalid = true;
+        health.nextProbeAtMs = this.now() + saneProbeMs(cfg.probeMs);
+        this.deps.warn?.(`供应商 ${name} 连续失败 ${health.failures} 次，标记失效并顺延到下一个供应商`, err);
+        // 已送出流式内容时不透明顺延：原错误上抛，下轮请求自然改走下一个未失效供应商。
+        if (streamed > 0) throw err;
+      }
+    }
+    // 全部供应商均已失效：原样抛出最后一个错误；若本次一个都没尝试过而状态里存有错误，抛它记录的那个。
+    if (lastError) throw lastError;
+    for (const name of [...order].reverse()) {
+      const health = this.health.get(name);
+      if (health?.error) throw health.error;
+    }
+    return this.deps.fallback(request, options);
+  }
+
+  /** 状态面读数：两个模式顺序的并集加有记录的供应商，当前模式第一个可用者为当前使用。 */
+  snapshot(): AutoSelectSnapshot {
+    const mode = this.deps.mode();
+    const cfg = this.deps.config();
+    const names = [...new Set([...this.orderFor('normal', cfg), ...this.orderFor('dev', cfg), ...this.health.keys()])];
+    const order = this.orderFor(mode, cfg);
+    let current: string | null = null;
+    for (const name of order) {
+      if (this.health.get(name)?.invalid) continue;
+      if (this.deps.target(name)?.spec?.model) { current = name; break; }
+    }
+    return {
+      enabled: order.length > 0,
+      mode,
+      threshold: saneThreshold(cfg.threshold),
+      probeMs: saneProbeMs(cfg.probeMs),
+      current,
+      providers: names.map((name) => {
+        const health = this.health.get(name);
+        return {
+          name,
+          failures: health?.failures ?? 0,
+          invalid: health?.invalid ?? false,
+          lastError: health?.summary ?? null,
+          lastStatus: health?.status ?? null,
+          nextProbeAt: health?.nextProbeAtMs != null ? new Date(health.nextProbeAtMs).toISOString() : null,
+        };
+      }),
+    };
+  }
+
+  /** 启动探测循环（单飞、定时器不阻止进程退出）；重复启动无效果。 */
+  start(): void {
+    this.stopped = false;
+    if (this.timer) return;
+    this.schedule();
+  }
+
+  /** 停止探测循环。 */
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+  }
+
+  /** 立即探测全部到期的失效供应商（单飞：探测进行中再次调用直接返回）。 */
+  async probeDueNow(): Promise<void> {
+    if (this.probing) return;
+    this.probing = true;
+    try {
+      const cfg = this.deps.config();
+      const probeMs = saneProbeMs(cfg.probeMs);
+      const now = this.now();
+      for (const [name, health] of this.health) {
+        if (!health.invalid) continue;
+        if (health.nextProbeAtMs != null && health.nextProbeAtMs > now) continue;
+        let result: AutoSelectProbeResult;
+        try {
+          result = await this.deps.probe(name);
+        } catch (err) {
+          result = { ok: false, why: err instanceof Error ? err.message : String(err) };
+        }
+        const ok = typeof result === 'boolean' ? result : result.ok;
+        if (ok) {
+          health.failures = 0;
+          health.invalid = false;
+          health.error = null;
+          health.summary = null;
+          health.status = null;
+          health.nextProbeAtMs = null;
+          this.deps.warn?.(`供应商 ${name} 连接测试通过，恢复可用`);
+        } else {
+          health.nextProbeAtMs = this.now() + probeMs;
+          const why = typeof result === 'boolean' ? null : result.why;
+          if (why) health.summary = why.replace(/\s+/g, ' ').trim().slice(0, 160);
+        }
+      }
+    } finally {
+      this.probing = false;
+    }
+  }
+
+  private schedule(): void {
+    if (this.stopped) return;
+    const probeMs = saneProbeMs(this.deps.config().probeMs);
+    let earliest: number | null = null;
+    for (const health of this.health.values()) {
+      if (health.invalid && health.nextProbeAtMs != null && (earliest === null || health.nextProbeAtMs < earliest)) {
+        earliest = health.nextProbeAtMs;
+      }
+    }
+    const delay = earliest === null ? probeMs : Math.min(probeMs, Math.max(0, earliest - this.now()));
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.probeDueNow().finally(() => this.schedule());
+    }, delay);
+    this.timer.unref?.();
+  }
+}
+
+/** 按注入的依赖装配自动选择层。 */
+export function createAutoSelect(deps: AutoSelectDeps): AutoSelectSelector {
+  return new AutoSelectSelector(deps);
+}

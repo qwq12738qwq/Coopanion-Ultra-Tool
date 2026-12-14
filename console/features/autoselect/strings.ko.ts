@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: '일반 모드',
   modeDev: '개발 모드',
   thresholdLabel: '연속 실패 몇 번 뒤에 건너뛸지',
-  thresholdHint: '같은 공급자가 이 횟수만큼 연속으로 실패하면 건너뛰고 다음을 사용합니다. 지금은 숫자만 저장하며 백엔드 연결 후 적용됩니다.',
+  thresholdHint: '같은 제공자가 이 횟수만큼 연속 실패하면 건너뛰고 다음 제공자가 사용됩니다.',
   orderTitle: (mode: string) => `${mode} 우선순위`,
   usingNow: (name: string) => `현재 사용 중: ${name}`,
   emptyList: '목록이 비어 있습니다. 아래 “추가되지 않음”에서 공급자를 추가하세요.',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: '아래로 이동',
   dragReorder: '드래그하여 순서 변경',
   loadFailed: (msg: string) => `공급자 목록을 읽지 못했습니다: ${msg}`,
-  footnote: (key: string) => `프로토타입 페이지: 공급자 순서만 미리 보며 공급자 설정은 변경하지 않고, 백엔드 연결 후 적용됩니다——연속 실패가 위 횟수에 도달하면 다음 공급자로 넘어가고 매시간 탐색으로 복구되며, 탐색은 백엔드가 실행하고 이 페이지는 상태만 읽습니다. 순서와 횟수는 이 브라우저(localStorage 키: ${key})에만 저장됩니다.`,
+  backendFailed: (msg: string) => `백엔드 설정 동기화 실패: ${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `백엔드에서 사용 불가로 표시됨: 연속 실패 ${failures}회${error ? `, ${error}` : ''}${nextProbe ? `, 다음 확인 ${nextProbe}` : ''}`,
+  footnote: (key: string) => `순서와 임계값은 백엔드 설정에 저장되며 현재 모드 순서로 적용됩니다: 사용 중인 제공자는 해당 순서에서 처음 사용 가능한 제공자이고, 연속 실패가 임계값에 닿으면 다음으로 넘어갑니다. 사용 불가 제공자는 매시간 확인되며 통과하면 원래 자리로 돌아갑니다. 로컬의 이전 프로토타입(localStorage 키: ${key})은 백엔드 설정이 비어 있을 때 한 번만 이전되고 이후에는 더 이상 읽지 않습니다.`,
   loading: '로딩 중…',
 };

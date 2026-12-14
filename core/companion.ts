@@ -19,6 +19,11 @@
  * process (tray menu, settings window), to the pet's pages, and to the settings window's colour scheme names.
  * `companion.autoUpdate` is sent to the main process at load and on change (`update-settings.ts`).
  *
+ * Automatic selection (`autoselect.ts`) wraps the llm route: when the current MCP mode's provider
+ * order in the companion group is set, a provider failing past the threshold is marked unavailable
+ * and the request continues on the next one; unavailable providers are retested hourly by default
+ * through the connection-test route. Its snapshot rides `/api/status` as `autoSelect`.
+ *
  * The settings window's colours follow the pet's look (`console-theme.ts`) whenever the dressing page
  * saves one; a start keeps the saved scheme.
  *
@@ -46,7 +51,7 @@ import { readdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BotDefinition } from 'cortico/bot.ts';
-import { createBot } from 'cortico/bot.ts';
+import { WEB_PASSWORD_SECRET, createBot } from 'cortico/bot.ts';
 import { announceDataDir, consumeBootFlags } from 'cortico/boot.ts';
 import type { WakeBus } from 'cortico/core/bus.ts';
 import { getByPath, type ConfigGroup } from 'cortico/core/config-schema.ts';
@@ -78,6 +83,10 @@ import type { contextStageConfigGroup } from '../vendor/cortico/bots/cormini/per
 import type { CorminiConfig } from '../vendor/cortico/bots/cormini/index.ts';
 import { crashFields, describeEndpoint, publicExtensionName, Telemetry, type Counter } from './telemetry.ts';
 import { AUTO_UPDATE_DEFAULT, autoUpdateProperties, watchAutoUpdate, type UpdateConfig } from './update-settings.ts';
+import {
+  AUTOSELECT_DEFAULT_PROBE_SEC, AUTOSELECT_DEV_ORDER_KEY, AUTOSELECT_NORMAL_ORDER_KEY,
+  AUTOSELECT_PROBE_SEC_KEY, AUTOSELECT_THRESHOLD_KEY, installAutoSelect, type AutoSelectHandle,
+} from './autoselect.ts';
 
 /** The active endpoint's key is set in the process environment or the endpoint's `.env`; a ChatGPT plan's endpoint is signed in. */
 function hasKey(config: CoreConfig): boolean {
@@ -140,6 +149,10 @@ function companionGroup(language: Language): ConfigGroup {
         language: { type: 'string', title: s.language.title, description: s.language.description, enum: [...LANGUAGES], 'x-options': LANGUAGE_OPTIONS, 'x-hot': true },
         [TELEMETRY_KEY]: { type: 'boolean', title: s.telemetry.title, description: s.telemetry.description },
         [CONTEXT_RING_KEY]: { type: 'boolean', title: s.contextRing.title, description: s.contextRing.description, 'x-hot': true },
+        [AUTOSELECT_NORMAL_ORDER_KEY]: { type: 'string', title: s.autoSelectNormalOrder.title, description: s.autoSelectNormalOrder.description, 'x-hot': true },
+        [AUTOSELECT_DEV_ORDER_KEY]: { type: 'string', title: s.autoSelectDevOrder.title, description: s.autoSelectDevOrder.description, 'x-hot': true },
+        [AUTOSELECT_THRESHOLD_KEY]: { type: 'integer', title: s.autoSelectThreshold.title, description: s.autoSelectThreshold.description, minimum: 1, 'x-hot': true },
+        [AUTOSELECT_PROBE_SEC_KEY]: { type: 'integer', title: s.autoSelectProbeSec.title, description: s.autoSelectProbeSec.description, minimum: 1, 'x-hot': true },
         ...autoUpdateProperties(language),
         // Cormini copies `rounds` when the bot is built, so a change applies from the next start
         'rounds.soft': { type: 'integer', title: s.roundsSoft.title, minimum: 1, 'x-suffix': s.roundsSoft.suffix, 'x-hot': false, description: s.roundsSoft.description },
@@ -514,6 +527,10 @@ export async function main(): Promise<void> {
   const base = await cormini();
   /** Coo's Persona, once the bot is built. */
   let coo: CoopanionPersona | null = null;
+  /** The automatic-selection layer, once installed on the llm route; its snapshot rides /api/status. */
+  let autoSelect: AutoSelectHandle | null = null;
+  /** The console port once listening; automatic-selection probes go to the loopback route there. */
+  const portRef: { port: number | null } = { port: null };
   const definitionBase: BotDefinition<CorminiConfig & UpdateConfig> = {
     ...base.definition,
     declares: [CONSOLE.id, DESKTOP_PET.id, NOTICE.id],
@@ -535,7 +552,11 @@ export async function main(): Promise<void> {
       // e2e harnesses give their persona
       rounds: { soft: 20, hard: 40 },
       context: { ...base.definition.defaults().context, maxTokens: 128_000, keepRatio: 0.25 },
-      companion: { telemetry: true, contextRing: false, autoUpdate: AUTO_UPDATE_DEFAULT },
+      companion: {
+        telemetry: true, contextRing: false, autoUpdate: AUTO_UPDATE_DEFAULT,
+        autoSelectNormalOrder: '', autoSelectDevOrder: '', autoSelectThreshold: 3,
+        autoSelectProbeSec: AUTOSELECT_DEFAULT_PROBE_SEC,
+      },
     }),
     // Cormini's own build with Coo's Persona class; the workspace is snapshotted before Coo can write to it
     build: (loaded, worlds) => {
@@ -558,7 +579,10 @@ export async function main(): Promise<void> {
         onStop: () => persona.stopRhythm(),
         webUi: {
           configGroups: (language) => [base.contextGroup(language), settingsGroup],
-          status: () => ({ context: { maxTokens: cfg.context.maxTokens, softRatio: cfg.context.softRatio } }),
+          status: () => ({
+            context: { maxTokens: cfg.context.maxTokens, softRatio: cfg.context.softRatio },
+            ...(autoSelect ? { autoSelect: autoSelect.snapshot() } : {}),
+          }),
           configOptions: (kind) => (kind === LANGUAGE_OPTIONS ? LANGUAGES.map((value) => ({ value, label: LANGUAGE_NAMES[value] })) : []),
         },
       };
@@ -609,6 +633,10 @@ export async function main(): Promise<void> {
   });
   telemetry = stats;
   countUse(bot.core, loaded.config, stats);
+  autoSelect = installAutoSelect(bot.core, loaded.config, mcpModeRef, {
+    port: () => portRef.port,
+    password: () => loaded.secret(WEB_PASSWORD_SECRET) || loaded.config.web.password || '',
+  });
   hintFailures(bot.core, loaded.config, () => pet);
   // set by app/core-host.cjs when this Core replaces one that exited unasked
   const exited = process.env.COOPANION_CORE_EXIT;
@@ -621,6 +649,7 @@ export async function main(): Promise<void> {
   const keyMissing = !hasKey(loaded.config);
   if (keyMissing) bot.core.bus.setPaused(true);
   const { port } = await bot.start().catch(async (err: unknown) => {
+
     const tell = (msg: object) => new Promise<void>((done) => { if (!process.send?.(msg, () => done())) done(); });
     // the app says why, rather than restarting this Core into the same wall: another process holds the data
     // directory, or the console found no port to listen on (Cortico throws the last candidate's listen error)
@@ -630,6 +659,7 @@ export async function main(): Promise<void> {
     if ((code === 'EADDRINUSE' || code === 'EACCES') && typeof last === 'number' && last >= from) await tell({ type: 'companion:ports-busy', from, to: last });
     throw err;
   });
+  portRef.port = port;
   stats.start();
   process.send?.({ type: 'companion:ready', port, dataDir: loaded.dataDir, keyMissing, language: language() });
   const guideDeps: GuideDeps = {
@@ -653,6 +683,7 @@ export async function main(): Promise<void> {
   const shutdown = async (reason: string) => {
     if (stopping) return;
     stopping = true;
+    autoSelect?.stop();
     try {
       const [report] = await Promise.all([bot.shutdown(reason), stats.stop()]);
       process.exit(report.complete ? 0 : 1);

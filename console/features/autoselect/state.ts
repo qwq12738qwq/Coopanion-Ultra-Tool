@@ -1,11 +1,9 @@
 /**
- * 自动选择原型（真实供应商排序预览）的状态：普通/开发双模式各自一份全量供应商优先顺序
- * （order 恒为当前名单的一个排列），加全局一份跳过阈值与当前模式。
- * 当前使用是派生量——当前模式列表中第一个未被标记不可用的条目；不可用标记来自名单条目的
- * readiness（见 index.ts），不存进本状态。
- * 状态只存 localStorage（`STORAGE_KEY`，键名沿用先前模拟版，旧存档中已移除的字段在载入时忽略，
- * 未加入形态的旧顺序在载入时按名单顺序补齐到尾部），
- * 不写任何供应商配置；连续失败顺延与探测恢复在后端接入后才生效。
+ * 自动选择的状态：普通/开发双模式各自一份供应商优先顺序的显示排列（order 恒为当前名单的一个
+ * 排列），加全局一份跳过阈值。顺序与阈值的持久形态在后端 companion 配置组（逗号串与整数，
+ * 见 `backendState`）；载入以后端为准，本机 localStorage 原型（`STORAGE_KEY`）仅作一次性迁移源。
+ * 当前使用是派生量——当前模式列表中第一个未被标记不可用的条目；不可用集合 = 名单 readiness
+ * 失效 ∪ 后端标记失效（`mergeUnavailable`），不存进本状态。
  */
 
 export type AutoMode = 'normal' | 'dev';
@@ -22,9 +20,84 @@ export interface AutoSelectState {
   modes: Record<AutoMode, ModeState>;
 }
 
-/** 原型状态的 localStorage 键；页面脚注向用户声明此键与仅预览的事实。 */
+/** 本机原型存档的 localStorage 键，仅在后端配置为空时作一次性迁移源；脚注向用户声明此点。 */
 export const STORAGE_KEY = 'coopanion.autoselect.prototype.v1';
 export const DEFAULT_THRESHOLD = 3;
+
+/** 后端 companion 配置组 id 与自动选择的四个键（顺序为逗号串，空串即该模式关闭自动选择）。 */
+export const AUTOSELECT_GROUP = 'companion';
+export const NORMAL_ORDER_KEY = 'companion.autoSelectNormalOrder';
+export const DEV_ORDER_KEY = 'companion.autoSelectDevOrder';
+export const THRESHOLD_KEY = 'companion.autoSelectThreshold';
+
+/** 后端顺序串解析为供应商名列表：去空白、丢空项、按首次出现去重；非字符串读为空列表。 */
+export function parseBackendOrder(raw: unknown): string[] {
+  if (typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(',')) {
+    const name = part.trim();
+    if (name && !seen.has(name)) { seen.add(name); out.push(name); }
+  }
+  return out;
+}
+
+/** 把后端顺序对齐到当前名单作显示排列：名单外的剔除，缺失的按名单顺序追加到尾部。 */
+function displayOrder(order: readonly string[], names: readonly string[]): string[] {
+  const keep = new Set(names);
+  const kept = order.filter((n, i, all) => keep.has(n) && all.indexOf(n) === i);
+  return [...kept, ...names.filter((n) => !kept.includes(n))];
+}
+
+/** 后端配置值（companion 组相关键）加当前名单得出页面状态；顺序为空时显示为名单原序（自动选择仍关闭，直到写入非空顺序）。 */
+export function backendState(
+  values: { normalOrder?: unknown; devOrder?: unknown; threshold?: unknown },
+  names: readonly string[],
+): AutoSelectState {
+  const threshold = typeof values.threshold === 'number' && Number.isInteger(values.threshold) && values.threshold >= 1
+    ? values.threshold
+    : DEFAULT_THRESHOLD;
+  return {
+    mode: 'normal',
+    threshold,
+    modes: {
+      normal: { order: displayOrder(parseBackendOrder(values.normalOrder), names) },
+      dev: { order: displayOrder(parseBackendOrder(values.devOrder), names) },
+    },
+  };
+}
+
+/** 后端状态面里一个被标记失效的供应商的读数（计数、错误摘要、下次探测时刻）。 */
+export interface BackendDownInfo {
+  failures: number;
+  lastError: string | null;
+  nextProbeAt: string | null;
+}
+
+const isRecordLoose = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** 从 `/api/status` 的 `autoSelect.providers` 里取出被标记失效的供应商；形状不合的条目忽略。 */
+export function downFromStatus(providers: unknown): Map<string, BackendDownInfo> {
+  const down = new Map<string, BackendDownInfo>();
+  if (!Array.isArray(providers)) return down;
+  for (const p of providers) {
+    if (!isRecordLoose(p) || typeof p.name !== 'string' || !p.name || p.invalid !== true) continue;
+    down.set(p.name, {
+      failures: typeof p.failures === 'number' && Number.isInteger(p.failures) && p.failures >= 0 ? p.failures : 0,
+      lastError: typeof p.lastError === 'string' && p.lastError ? p.lastError : null,
+      nextProbeAt: typeof p.nextProbeAt === 'string' && p.nextProbeAt ? p.nextProbeAt : null,
+    });
+  }
+  return down;
+}
+
+/** 失效集合 = readiness 失效 ∪ 后端标记失效，同一套呈现（is-unavailable 与状态位）消费它。 */
+export function mergeUnavailable(
+  readinessFailed: ReadonlySet<string>,
+  down: ReadonlyMap<string, BackendDownInfo>,
+): Set<string> {
+  return new Set([...readinessFailed, ...down.keys()]);
+}
 
 const emptyMode = (names: readonly string[]): ModeState => ({ order: [...names] });
 

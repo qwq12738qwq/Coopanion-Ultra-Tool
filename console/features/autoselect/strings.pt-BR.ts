@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: 'Modo normal',
   modeDev: 'Modo de desenvolvimento',
   thresholdLabel: 'Falhas consecutivas antes de pular',
-  thresholdHint: 'Quando o mesmo provedor falha esse número de vezes seguidas, ele é pulado e o próximo é usado. Por enquanto apenas o número é salvo; entrará em vigor quando conectado ao backend.',
+  thresholdHint: 'Quando o mesmo provedor falha esse número de vezes seguidas, ele é pulado e o próximo assume.',
   orderTitle: (mode: string) => `Ordem de prioridade — ${mode}`,
   usingNow: (name: string) => `Em uso agora: ${name}`,
   emptyList: 'Lista vazia: adicione um provedor em “Não adicionados” abaixo.',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: 'Descer',
   dragReorder: 'Arrastar para reordenar',
   loadFailed: (msg: string) => `Falha ao ler a lista de provedores: ${msg}`,
-  footnote: (key: string) => `Protótipo: apenas pré-visualiza a ordem dos provedores, nunca altera sua configuração e entrará em vigor ao conectar — após esse número de falhas consecutivas, passa ao próximo provedor, a recuperação é por sondagem horária, e a sondagem roda no backend enquanto esta página apenas lê o estado. A ordem e o número vivem apenas neste navegador (chave localStorage: ${key}).`,
+  backendFailed: (msg: string) => `Falha ao sincronizar a configuração do backend: ${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marcado como indisponível pelo backend: ${failures} falhas consecutivas${error ? `, ${error}` : ''}${nextProbe ? `, próxima verificação ${nextProbe}` : ''}`,
+  footnote: (key: string) => `A ordem e o limite ficam na configuração do backend e valem por modo: o primeiro provedor disponível da ordem do modo atual está em uso e, após esse número de falhas consecutivas, o próximo assume. Provedores indisponíveis são verificados a cada hora e voltam ao seu lugar quando passam. O antigo protótipo local (chave do localStorage: ${key}) é migrado uma única vez, só enquanto a configuração do backend está vazia, e nunca mais é lido.`,
   loading: 'Carregando…',
 };

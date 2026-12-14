@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: 'Mode normal',
   modeDev: 'Mode développement',
   thresholdLabel: 'Échecs consécutifs avant de passer',
-  thresholdHint: 'Lorsque le même fournisseur échoue ce nombre de fois de suite, il est ignoré et le suivant est utilisé. Seul le nombre est enregistré pour l’instant ; il prendra effet une fois connecté au backend.',
+  thresholdHint: 'Quand le même fournisseur échoue ce nombre de fois de suite, il est ignoré et le suivant prend le relais.',
   orderTitle: (mode: string) => `Ordre de priorité — ${mode}`,
   usingNow: (name: string) => `En cours d’utilisation : ${name}`,
   emptyList: 'Liste vide : ajoutez un fournisseur depuis « Non ajouté » ci-dessous.',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: 'Descendre',
   dragReorder: 'Glisser pour réordonner',
   loadFailed: (msg: string) => `Échec de lecture de la liste des fournisseurs : ${msg}`,
-  footnote: (key: string) => `Prototype : aperçu de l’ordre des fournisseurs uniquement, sans modifier leur configuration ; il prendra effet une fois connecté — après ce nombre d’échecs consécutifs, il passe au fournisseur suivant, la récupération se fait par une sonde horaire, et les sondes tournent côté backend pendant que cette page ne fait que lire l’état. L’ordre et le nombre vivent uniquement dans ce navigateur (clé localStorage : ${key}).`,
+  backendFailed: (msg: string) => `Échec de la synchronisation de la configuration backend : ${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marqué indisponible par le backend : ${failures} échecs consécutifs${error ? `, ${error}` : ''}${nextProbe ? `, prochain test ${nextProbe}` : ''}`,
+  footnote: (key: string) => `L'ordre et le seuil vivent dans la configuration backend et s'appliquent par mode : le premier fournisseur disponible de l'ordre du mode courant est en cours d'utilisation, et après ce nombre d'échecs consécutifs le suivant prend le relais. Les fournisseurs indisponibles sont testés toutes les heures et retrouvent leur place une fois le test réussi. L'ancien prototype local (clé localStorage : ${key}) n'est migré qu'une fois, tant que la configuration backend est vide, puis n'est plus jamais lu.`,
   loading: 'Chargement…',
 };

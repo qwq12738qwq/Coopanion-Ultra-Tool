@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: 'Normalmodus',
   modeDev: 'Entwicklermodus',
   thresholdLabel: 'Fehler in Folge bis zum Überspringen',
-  thresholdHint: 'Scheitert derselbe Anbieter so oft hintereinander, wird er übersprungen und der nächste verwendet. Vorerst wird nur der Wert gespeichert; wirksam wird er nach der Backend-Anbindung.',
+  thresholdHint: 'Scheitert derselbe Anbieter so oft hintereinander, wird er übersprungen und der nächste verwendet.',
   orderTitle: (mode: string) => `Priorität — ${mode}`,
   usingNow: (name: string) => `Aktuell verwendet: ${name}`,
   emptyList: 'Liste leer: Fügen Sie unten unter „Nicht hinzugefügt“ einen Anbieter hinzu.',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: 'Nach unten',
   dragReorder: 'Zum Sortieren ziehen',
   loadFailed: (msg: string) => `Anbieterliste konnte nicht gelesen werden: ${msg}`,
-  footnote: (key: string) => `Prototyp: Zeigt nur die Anbieterreihenfolge als Vorschau, ändert keine Anbieterkonfiguration und wird erst nach dem Anschluss wirksam — nach der oben angegebenen Zahl von Fehlern in Folge geht es zum nächsten Anbieter über, die Wiederherstellung erfolgt durch eine stündliche Prüfung, die Prüfungen laufen im Backend und diese Seite liest nur den Zustand. Reihenfolge und Zahl liegen nur in diesem Browser (localStorage-Schlüssel: ${key}).`,
+  backendFailed: (msg: string) => `Backend-Konfiguration konnte nicht synchronisiert werden: ${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `Vom Backend als nicht verfügbar markiert: ${failures} Fehlschläge in Folge${error ? `, ${error}` : ''}${nextProbe ? `, nächste Prüfung ${nextProbe}` : ''}`,
+  footnote: (key: string) => `Reihenfolge und Schwelle liegen in der Backend-Konfiguration und gelten je nach Modus: Verwendet wird der erste verfügbare Anbieter dieser Reihenfolge, nach so vielen Fehlschlägen in Folge übernimmt der nächste. Nicht verfügbare Anbieter werden stündlich geprüft und stehen nach Erfolg wieder an ihrer Stelle. Der alte lokale Prototyp (localStorage-Schlüssel: ${key}) wird nur einmal übertragen, solange die Backend-Konfiguration leer ist, und danach nicht mehr gelesen.`,
   loading: 'Laden…',
 };

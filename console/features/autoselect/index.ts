@@ -1,23 +1,30 @@
 /**
- * 「自动选择」：模型供应商下的二级真实供应商排序预览页。普通/开发双模式各自维护供应商优先顺序，
+ * 「自动选择」：模型供应商下的二级供应商排序页。普通/开发双模式各自维护供应商优先顺序，
  * 当前使用是当前模式列表第一个可用条目的只读派生徽标（卡片的 is-active 与状态行同源于供应商卡的呈现）。
  * 名单只读消费 `GET /api/providers` 的公开路由（名称/模型/模块标题与 readiness 展示字段），读取失败或为空时
- * 只显示失败/空态说明；顺序、当前模式与跳过阈值仅存本机 localStorage，未接后端，不改变供应商配置。
+ * 只显示失败/空态说明；顺序与跳过阈值存后端 companion 配置组（`GET`/`POST /api/config`），载入以后端为准，
+ * 本机 localStorage 原型仅在后端配置为空时作一次性迁移源。失效状态读后端状态面（`/api/status` 的
+ * `autoSelect` 字段）：失效集合为 readiness 失效与后端标记失效的并集，原因优先后端的计数/错误/下次探测。
  * 行渲染复用供应商页的 connection-card 卡片类名与结构（见 advanced/features/providers），
  * 专有控件（手柄、上下移、页签、阈值）只加 autoselect.css 的最小规则。
  */
-import { get } from '../../base/api.ts';
+import { get, setConfig } from '../../base/api.ts';
 import { dragList, moveGap, settledBox } from '../../base/drag.ts';
 import { cssEasing, measureReflow, slideFrom } from '../../base/motion.ts';
 import type { Page, PageContext } from '../../base/page.ts';
 import { pageIntro } from '../../base/ui/page.ts';
 import { cssMs } from 'cortico-world-desktop-pet/web/motion-frames.js';
 import {
-  currentOf, moveBy, parseStored, seedState, serialize, setOrder,
+  AUTOSELECT_GROUP, DEV_ORDER_KEY, NORMAL_ORDER_KEY, THRESHOLD_KEY,
+  backendState, currentOf, downFromStatus, mergeUnavailable, moveBy,
+  parseBackendOrder, parseStored, setOrder,
   DEFAULT_THRESHOLD, STORAGE_KEY,
-  type AutoMode, type AutoSelectState,
+  type AutoMode, type AutoSelectState, type BackendDownInfo,
 } from './state.ts';
 import { S } from './strings.ts';
+
+/** 后端失效状态的轮询间隔：挂载时读一次，页面打开期间定时刷新。 */
+const STATUS_POLL_MS = 30_000;
 
 /**
  * Only the display fields of a provider entry are consumed. `failed` mirrors the providers
@@ -42,14 +49,33 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
   const doc = root.ownerDocument;
   const storage = doc.defaultView?.localStorage;
   let state: AutoSelectState | null = null;
+  let backendDown = new Map<string, BackendDownInfo>();
   const readStored = (): string | null => { try { return storage?.getItem(STORAGE_KEY) ?? null; } catch { return null; } };
-  const save = (): void => { if (!state) return; try { storage?.setItem(STORAGE_KEY, serialize(state)); } catch { /* Storage may be unavailable. */ } };
+  const clearStored = (): void => { try { storage?.removeItem(STORAGE_KEY); } catch { /* Storage may be unavailable. */ } };
 
   let catalog = new Map<string, ProviderLite>();
 
   const intro = pageIntro(ui, S.pageTitle);
   const noticeLine = ui.msgline('', true);
   noticeLine.hidden = true;
+  const notice = (msg: string | null): void => {
+    noticeLine.hidden = !msg;
+    noticeLine.textContent = msg ?? '';
+  };
+  const errMsg = (err: unknown): string => err instanceof Error ? err.message : String(err);
+
+  /** 把顺序或阈值写回后端配置；失败只提示一行，不回滚页面上的显示（下次载入以后端为准）。 */
+  const persist = (values: Record<string, unknown>): void => {
+    void setConfig(AUTOSELECT_GROUP, values, { signal })
+      .then(() => { if (!signal.aborted) notice(null); })
+      .catch((err: unknown) => { if (!signal.aborted) notice(S.backendFailed(errMsg(err))); });
+  };
+  const saveOrder = (): void => {
+    if (!state) return;
+    const key = state.mode === 'dev' ? DEV_ORDER_KEY : NORMAL_ORDER_KEY;
+    persist({ [key]: state.modes[state.mode].order.join(',') });
+  };
+  const saveThreshold = (): void => { if (state) persist({ [THRESHOLD_KEY]: state.threshold }); };
 
   const thresholdInput = ui.input({
     type: 'number',
@@ -59,7 +85,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1) { thresholdInput.value = String(state.threshold); return; }
       state.threshold = n;
-      save();
+      saveThreshold();
     },
   });
   thresholdInput.min = '1';
@@ -76,7 +102,6 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     onSelect: (v) => {
       if (!state || (v as AutoMode) === state.mode) return;
       state.mode = v as AutoMode;
-      save();
       paint();
     },
   });
@@ -122,10 +147,10 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     const status = ui.h('div', 'connection-status');
     const note = ui.h('div', 'connection-secondary');
 
-    const up = ui.button('↑', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, -1); save(); paint(); } });
+    const up = ui.button('↑', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, -1); saveOrder(); paint(); } });
     up.setAttribute('aria-label', S.moveUp);
     up.title = S.moveUp;
-    const down = ui.button('↓', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, 1); save(); paint(); } });
+    const down = ui.button('↓', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, 1); saveOrder(); paint(); } });
     down.setAttribute('aria-label', S.moveDown);
     down.title = S.moveDown;
     const actions = ui.h('div', 'autoselect-actions');
@@ -134,14 +159,22 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     return { el, nameText, kindValue, modelValue, status, note, up, down };
   }
 
+  /** 下次探测时刻的显示：时刻串读成时分，读不出的原样留下。 */
+  const probeTime = (iso: string | null): string | null => {
+    if (!iso) return null;
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? iso : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
   function paint(animate = true): void {
     const st = state;
     if (!st) return;
     const mode = st.mode;
     const m = st.modes[mode];
-    const unavailable = new Set([...catalog.values()].filter((p) => p.failed).map((p) => p.name));
+    const readinessFailed = new Set([...catalog.values()].filter((p) => p.failed).map((p) => p.name));
+    const unavailable = mergeUnavailable(readinessFailed, backendDown);
     const current = currentOf(st, mode, unavailable);
-    const allUnavailable = catalog.size > 0 && unavailable.size === catalog.size;
+    const allUnavailable = m.order.length > 0 && m.order.every((name) => unavailable.has(name));
     const modeLabel = mode === 'normal' ? S.modeNormal : S.modeDev;
     orderHeading.textContent = S.orderTitle(modeLabel);
     orderDesc.textContent = current ? S.usingNow(current) : allUnavailable ? S.allUnavailable : catalog.size ? S.emptyList : S.noProviders;
@@ -160,11 +193,15 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       refs.nameText.textContent = name;
       refs.kindValue.textContent = entry?.moduleTitle ?? '—';
       refs.modelValue.textContent = entry?.model ?? '—';
-      const failed = entry?.failed ?? false;
+      const failed = unavailable.has(name);
       const active = current === name;
       refs.status.dataset.tone = failed ? 'error' : active ? 'active' : '';
       refs.status.textContent = failed ? `! ${S.unavailable}` : active ? `● ${S.inUse}` : '';
-      refs.note.textContent = failed ? (entry?.failReason ?? '') : '';
+      // 原因优先后端的标记失效读数（计数/错误摘要/下次探测），没有时用 readiness 的原因。
+      const downInfo = backendDown.get(name);
+      refs.note.textContent = downInfo
+        ? S.downNote(downInfo.failures, downInfo.lastError, probeTime(downInfo.nextProbeAt))
+        : failed ? (entry?.failReason ?? '') : '';
       refs.note.hidden = !refs.note.textContent;
       refs.el.classList.toggle('is-unavailable', failed);
       refs.el.classList.toggle('is-active', active && !failed);
@@ -204,7 +241,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       dragged = null;
       if (!state) return;
       setOrder(state, state.mode, rowEls().map((row) => row.dataset.name!));
-      save();
+      saveOrder();
       paint();
       const delta = copyTop - el.getBoundingClientRect().top;
       slideFrom([[el, 0, delta]], {
@@ -249,11 +286,59 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     if (signal.aborted) return;
     catalog = new Map(list.map((p) => [p.name, p]));
     const names = list.map((p) => p.name);
-    state = parseStored(readStored(), names) ?? seedState(names);
-    noticeLine.hidden = !loadError;
-    noticeLine.textContent = loadError ? S.loadFailed(loadError) : '';
-    save();
+
+    // 顺序与阈值以后端 companion 配置为准；读取失败时按空配置显示名单原序并提示一行。
+    let values: { normalOrder?: unknown; devOrder?: unknown; threshold?: unknown } | null = null;
+    let configError: string | null = null;
+    try {
+      const data = await get<{ groups?: Array<{ group?: { id?: unknown }; values?: Record<string, unknown> }> }>('/api/config', { signal });
+      const entry = data?.groups?.find((g) => g.group?.id === AUTOSELECT_GROUP);
+      const v = entry?.values ?? {};
+      values = { normalOrder: v[NORMAL_ORDER_KEY], devOrder: v[DEV_ORDER_KEY], threshold: v[THRESHOLD_KEY] };
+    } catch (err) {
+      configError = errMsg(err);
+    }
+    if (signal.aborted) return;
+
+    // 一次性迁移：后端两条顺序皆空且本机原型有存档时，把原型顺序与阈值写入后端一次，
+    // 成功后删除本地存档；之后一律以后端为准。后端非空（哪怕只配了一条）不再看本地存档。
+    const prototype = parseStored(readStored(), names);
+    const backendEmpty = values !== null
+      && parseBackendOrder(values.normalOrder).length === 0
+      && parseBackendOrder(values.devOrder).length === 0;
+    if (backendEmpty && prototype) {
+      prototype.mode = 'normal';
+      state = prototype;
+      try {
+        await setConfig(AUTOSELECT_GROUP, {
+          [NORMAL_ORDER_KEY]: prototype.modes.normal.order.join(','),
+          [DEV_ORDER_KEY]: prototype.modes.dev.order.join(','),
+          [THRESHOLD_KEY]: prototype.threshold,
+        }, { signal });
+        clearStored();
+      } catch (err) {
+        if (!signal.aborted) notice(S.backendFailed(errMsg(err)));
+      }
+    } else {
+      state = backendState(values ?? {}, names);
+    }
+    if (signal.aborted) return;
+    if (loadError) notice(S.loadFailed(loadError));
+    else if (configError) notice(S.backendFailed(configError));
     paint(false);
+
+    // 后端失效状态：挂载读一次，页面打开期间每 STATUS_POLL_MS 刷新一次；读失败保留上一份读数。
+    const refreshStatus = async (): Promise<void> => {
+      try {
+        const data = await get<{ autoSelect?: { providers?: unknown } }>('/api/status', { signal });
+        if (signal.aborted) return;
+        backendDown = downFromStatus(data?.autoSelect?.providers);
+        paint(false);
+      } catch { /* keep the last reading; the next poll retries */ }
+    };
+    void refreshStatus();
+    const timer = setInterval(() => { if (!signal.aborted) void refreshStatus(); }, STATUS_POLL_MS);
+    signal.addEventListener('abort', () => clearInterval(timer), { once: true });
   })();
 }
 

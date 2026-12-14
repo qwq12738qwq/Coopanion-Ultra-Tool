@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: 'Modalità normale',
   modeDev: 'Modalità sviluppo',
   thresholdLabel: 'Errori consecutivi prima di saltare',
-  thresholdHint: 'Quando lo stesso fornitore fallisce questo numero di volte di seguito, viene saltato e si usa il successivo. Per ora viene salvato solo il numero; sarà effettivo dopo il collegamento al backend.',
+  thresholdHint: 'Quando lo stesso provider fallisce per questo numero di volte di seguito, viene ignorato e subentra il successivo.',
   orderTitle: (mode: string) => `Ordine di priorità — ${mode}`,
   usingNow: (name: string) => `In uso ora: ${name}`,
   emptyList: 'Elenco vuoto: aggiungi un fornitore da “Non aggiunto” qui sotto.',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: 'Sposta giù',
   dragReorder: 'Trascina per riordinare',
   loadFailed: (msg: string) => `Impossibile leggere l’elenco dei fornitori: ${msg}`,
-  footnote: (key: string) => `Prototipo: mostra in anteprima solo l’ordine dei fornitori, non modifica mai la loro configurazione e diventerà effettivo una volta collegato — dopo quel numero di errori consecutivi passa al fornitore successivo, il recupero avviene con un sondaggio orario, i sondaggi sono eseguiti dal backend mentre questa pagina legge solo lo stato. Ordine e numero vivono solo in questo browser (chiave localStorage: ${key}).`,
+  backendFailed: (msg: string) => `Sincronizzazione della configurazione del backend non riuscita: ${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marcato non disponibile dal backend: ${failures} fallimenti consecutivi${error ? `, ${error}` : ''}${nextProbe ? `, prossimo controllo ${nextProbe}` : ''}`,
+  footnote: (key: string) => `Ordine e soglia risiedono nella configurazione del backend e valgono per modalità: il primo provider disponibile nell'ordine della modalità corrente è in uso e, dopo quel numero di fallimenti consecutivi, subentra il successivo. I provider non disponibili vengono controllati ogni ora e tornano al loro posto quando superano il controllo. Il vecchio prototipo locale (chiave localStorage: ${key}) viene migrato una sola volta, solo finché la configurazione del backend è vuota, e non viene più letto.`,
   loading: 'Caricamento…',
 };

@@ -69,6 +69,13 @@ Coo Pet Provider:[Cortico](https://github.com/Pal-AI-Lab/Cortico) 的一个 prov
   (密钥存在该端点 `.env` 的 `Vendor.secret` 下,模型按传入的名字,留空用默认)、测试,通过后设为当前端点并恢复运行;
   已有端点留空 Key 时沿用存着的。Coopanion 的桌面引导和「开始」页都用它。
 
+- **自动选择**(`src/autoselect.ts`):依赖注入的选择器,由 Coopanion 的 Core 装配层包在 llm 路由上
+  (本包只提供逻辑与单测,配置与送入方式在 Coopanion 的 `core/autoselect.ts`)。按当前模式的供应商
+  优先序逐个尝试,单供应商内部先耗尽入口的 `retryAttempts` 传输重试、整次耗尽计一次失败;
+  连续失败达阈值(缺省 3)标记失效并在同一请求中顺延到下一个(尚未送出流式事件时);
+  失效供应商由调用方注入的连接测试(即 `testEndpoint` 走的现成路由)按间隔(缺省 1 小时)复探,
+  成功后计数清零。未配顺序时直通,不改变现状。
+
 ## ChatGPT 套餐(`chatgpt` 模块)
 
 `src/chatgpt/` 是同包的第二个 provider 模块(`kind: "chatgpt"`,`CHATGPT_PROVIDER`):用 ChatGPT 账号登录(OpenAI 的

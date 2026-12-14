@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: 'Modo normal',
   modeDev: 'Modo desarrollo',
   thresholdLabel: 'Fallas consecutivas antes de saltar',
-  thresholdHint: 'Cuando el mismo proveedor falla esta cantidad de veces seguidas, se lo salta y se usa el siguiente. Por ahora solo se guarda el número; entrará en vigor al conectarse con el backend.',
+  thresholdHint: 'Cuando el mismo proveedor falla esta cantidad de veces seguidas, se lo omite y toma el relevo el siguiente.',
   orderTitle: (mode: string) => `Orden de prioridad — ${mode}`,
   usingNow: (name: string) => `En uso ahora: ${name}`,
   emptyList: 'Lista vacía: agrega un proveedor desde «No agregado» abajo.',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: 'Bajar',
   dragReorder: 'Arrastrar para reordenar',
   loadFailed: (msg: string) => `No se pudo leer la lista de proveedores: ${msg}`,
-  footnote: (key: string) => `Prototipo: solo previsualiza el orden de proveedores, nunca cambia su configuración y entrará en vigor al conectarse — tras esa cantidad de fallas consecutivas pasa al siguiente proveedor, la recuperación es por un sondeo horario, y el sondeo lo ejecuta el backend mientras esta página solo lee el estado. El orden y la cantidad viven solo en este navegador (clave de localStorage: ${key}).`,
+  backendFailed: (msg: string) => `Error al sincronizar la configuración del backend: ${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marcado como no disponible por el backend: ${failures} fallos consecutivos${error ? `, ${error}` : ''}${nextProbe ? `, próxima prueba ${nextProbe}` : ''}`,
+  footnote: (key: string) => `El orden y el umbral viven en la configuración del backend y se aplican por modo: el primer proveedor disponible del orden del modo actual está en uso, y tras esa cantidad de fallos consecutivos toma el relevo el siguiente. Los proveedores no disponibles se prueban cada hora y vuelven a su lugar al superarla. El antiguo prototipo local (clave de localStorage: ${key}) se migra una sola vez, solo mientras la configuración del backend está vacía, y nunca se vuelve a leer.`,
   loading: 'Cargando…',
 };

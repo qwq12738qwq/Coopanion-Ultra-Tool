@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  currentOf, moveBy, parseStored, seedState, serialize, setOrder, syncToCatalog,
+  backendState, currentOf, downFromStatus, mergeUnavailable, moveBy,
+  parseBackendOrder, parseStored, seedState, serialize, setOrder, syncToCatalog,
   DEFAULT_THRESHOLD,
 } from '../console/features/autoselect/state.ts';
 
@@ -109,6 +110,43 @@ describe('autoselect preview state', () => {
       threshold: 4,
       modes: { normal: { order: ['b', 'a', 'c'] }, dev: { order: ['a', 'b', 'c'] } },
     });
+  });
+
+  it('parses backend comma orders and builds the display state from backend values', () => {
+    expect(parseBackendOrder('b, a,,b, c ')).toEqual(['b', 'a', 'c']);
+    expect(parseBackendOrder('')).toEqual([]);
+    expect(parseBackendOrder(undefined)).toEqual([]);
+    expect(parseBackendOrder(3)).toEqual([]);
+    const s = backendState({ normalOrder: 'c,a', devOrder: 'zzz', threshold: 5 }, NAMES);
+    // 名单外的名字剔除，缺失的按名单顺序补到尾部，双模式各自以后端列表为准
+    expect(s.modes.normal.order).toEqual(['c', 'a', 'b']);
+    expect(s.modes.dev.order).toEqual(['a', 'b', 'c']);
+    expect(s.threshold).toBe(5);
+    expect(currentOf(s, 'normal')).toBe('c');
+    expect(backendState({}, NAMES).threshold).toBe(DEFAULT_THRESHOLD);
+    expect(backendState({ threshold: 0 }, NAMES).threshold).toBe(DEFAULT_THRESHOLD);
+    expect(backendState({ threshold: 2.5 }, NAMES).threshold).toBe(DEFAULT_THRESHOLD);
+    // 空顺序显示为名单原序（自动选择关闭，直到页面写入非空顺序）
+    expect(backendState({ normalOrder: '', devOrder: '' }, NAMES).modes.normal.order).toEqual(NAMES);
+  });
+
+  it('unions readiness failures with backend-marked-down providers for currentOf', () => {
+    const down = downFromStatus([
+      { name: 'a', invalid: true, failures: 3, lastError: 'HTTP 429 limited', lastStatus: 429, nextProbeAt: '2026-01-01T01:00:00.000Z' },
+      { name: 'b', invalid: false, failures: 1 },
+      { name: 42, invalid: true },
+      'junk',
+      { invalid: true },
+    ]);
+    expect(down.get('a')).toEqual({ failures: 3, lastError: 'HTTP 429 limited', nextProbeAt: '2026-01-01T01:00:00.000Z' });
+    expect(down.has('b')).toBe(false);
+    const unavailable = mergeUnavailable(new Set(['c']), down);
+    expect(unavailable).toEqual(new Set(['a', 'c']));
+    const s = seedState(NAMES);
+    expect(currentOf(s, 'normal', unavailable)).toBe('b');
+    expect(currentOf(s, 'normal', mergeUnavailable(new Set(NAMES), down))).toBeNull();
+    expect(downFromStatus(undefined).size).toBe(0);
+    expect(downFromStatus('nope').size).toBe(0);
   });
 
   it('rejects malformed stored data', () => {

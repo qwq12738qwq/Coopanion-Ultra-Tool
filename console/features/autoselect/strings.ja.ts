@@ -6,7 +6,7 @@ export const S: Partial<typeof en> = {
   modeNormal: '通常モード',
   modeDev: '開発モード',
   thresholdLabel: '連続失敗回数でスキップ',
-  thresholdHint: '同じプロバイダーがこの回数連続で失敗したらスキップし、次を使います。現在は数値のみ保存し、バックエンド接続後に有効になります。',
+  thresholdHint: '同じプロバイダーがこの回数連続して失敗すると、スキップされて次が使われます。',
   orderTitle: (mode: string) => `${mode}の優先順序`,
   usingNow: (name: string) => `使用中：${name}`,
   emptyList: 'リストが空です。「未追加」からプロバイダーを追加してください。',
@@ -18,6 +18,8 @@ export const S: Partial<typeof en> = {
   moveDown: '下へ移動',
   dragReorder: 'ドラッグで並べ替え',
   loadFailed: (msg: string) => `プロバイダーリストの読み込みに失敗しました：${msg}`,
-  footnote: (key: string) => `プロトタイプページ：プロバイダーの並び順のプレビューのみで、プロバイダー設定は変更されず、バックエンド接続後に有効になります——連続失敗が上記の回数に達すると次のプロバイダーに移り、1時間ごとの探査で回復します。探査はバックエンドが実行し、このページは状態を読むだけです。並び順と回数はこのブラウザー（localStorage キー：${key}）にのみ保存されます。`,
+  backendFailed: (msg: string) => `バックエンド設定の同期に失敗しました：${msg}`,
+  downNote: (failures: number, error: string | null, nextProbe: string | null) => `バックエンドで使用不可とされています：${failures} 回連続失敗${error ? `、${error}` : ''}${nextProbe ? `、次回確認 ${nextProbe}` : ''}`,
+  footnote: (key: string) => `順序としきい値はバックエンド設定に保存され、現在のモードの順序で有効です：使用中はその順序で最初に利用可能なプロバイダーで、連続失敗が回数に達すると次へ移ります。使用不可のプロバイダーは1時間ごとに確認され、成功すると元の位置に戻ります。ローカルの旧プロトタイプ（localStorage キー：${key}）はバックエンド設定が空のときだけ一度移行され、その後は読み込まれません。`,
   loading: '読み込み中…',
 };
