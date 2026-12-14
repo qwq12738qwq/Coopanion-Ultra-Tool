@@ -60,7 +60,9 @@ export const MEMORY_NOTE = [
     + '`- [ ]` while open, `- [x]` once done; for one due at a set time, also set an alarm. '
     + 'When an entry is done, check its box: checked entries are archived out of the file automatically, so the file holds only open items.',
   `- The open items in ${TODO_FILE} are your task ledger: while any stay open and unblocked, the app keeps the turn going after you end it, and a pet_say report is progress, not the finish. `
-    + 'Check an item off (`- [x]`) when it is done; when you cannot continue without the person, mark it `- [ ] ... ⏸ blocked: <what you need from the person>` and only then end the turn.',
+    + 'Check an item off (`- [x]`) when it is done; when you cannot continue without the person, mark it `- [ ] ... ⏸ blocked: <what you need from the person>` and only then end the turn. '
+    + 'Mark ⏸ blocked only while a real external condition is missing (the person, a time, a permission), and name what is missing in the marker. '
+    + 'When you resume work on a blocked entry, remove its ⏸ blocked: marker first, then continue.',
   `- Plans and to-dos belong in ${TODO_FILE} only. Scratch and temporary output goes in tmp/ and is deleted `
     + 'when you are done with it, and the workspace root gets no new files.',
   '- Anything tied to a time has its date in the name: a running log one file per month (log/2026-10.md), one day\'s events by the day. '
@@ -411,6 +413,10 @@ export function coopanionPersona(Base: typeof Cormini) {
     private todoReminders = 0;
     /** 上一批是否触发过空账本提醒;每批批末按本批结论覆写,新任务批开启时据此决定是否清零 todoReminders。 */
     private prevBatchTodoReminded = false;
+    /** 连续 blocked 矛盾提醒次数;单独计数是因为 todoReminders 的复位含账本任意条目即清零,blocked 在册时它恒为 0。 */
+    private blockedReminders = 0;
+    /** 上一批是否触发过 blocked 矛盾提醒;每批批末覆写,新任务批开启清零判定与空账本提醒同模式、字段分开。 */
+    private prevBatchBlockedReminded = false;
     /** 上次判定批次观测的 git HEAD 短哈希;首次观测只建基线不给分。 */
     private gitHeadBaseline: string | null = null;
     /** 本批账本守卫是否已拒过一次 end_turn;批的开始清零。 */
@@ -858,8 +864,9 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.batchTodoPrint = this.todoPrintNow();
         this.batchMode = this.modeRef.mode;
         if (task) this.reportNudges = 0;
-        // 空账本提醒连击只在上一批未触发时随新任务批开启清零;上一批刚提醒过则保留计数,让上限能跨连续任务批生效。
+        // 两类提醒连击都只在上一批未触发同类提醒时随新任务批开启清零;刚提醒过则保留计数,让上限能跨连续任务批生效。
         if (task && !this.prevBatchTodoReminded) this.todoReminders = 0;
+        if (task && !this.prevBatchBlockedReminded) this.blockedReminders = 0;
       }
       if (task) this.batchTask = true;
       super.onDelivery(ctx);
@@ -1005,7 +1012,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 循环按“endsTurn 已执行”结束本批, handler 返回失败拦不住,唤醒是下游能做的等效拒绝。
      * 同一串里最多追问 REPORT_NUDGE_LIMIT 次;说过话即清零。
      * 续跑未接管且账本全空时,任务批做过实质工作却没动 todo.md 则注入空账本提醒并跳过汇报门槛;
-     * 提醒连击见 todoReminders 字段与批开始处的清零点。
+     * 账本全是 blocked 且本批未动 todo、做着活与标记矛盾时注入矛盾提醒,同样跳过门槛。
+     * 两类提醒连击见 todoReminders/blockedReminders 字段与批开始处的清零点。
      */
     override onBatchEnd(): void {
       // 冷却期内跳过上游压力裁量:笔记刚注入、开局估算必然还高,立刻再判必然又触发交接。
@@ -1032,11 +1040,13 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       this.batchReadPrints = [...this.batchReadSet].sort().join('\n');
       this.batchReadSet.clear();
       if (spoke > 0) { this.reportNudges = 0; this.nudgePending = false; }
-      // 空账本提醒的账本观测定格在 sweep 之后、续跑判定之前:此刻的 todo 指纹与账本现状为准,
-      // 本批动过 todo 或账本已有任意条目都清零连击,条件不成立的批次不提醒。
+      // 两类提醒的账本观测定格在 sweep 之后、续跑判定之前:此刻的 todo 指纹与账本现状为准。
+      // 空账本连击在本批动过 todo 或账本有任意条目时清零;矛盾连击只在本批动过 todo 或出现 active 时清零
+      // (blocked 在册正是矛盾提醒的前提,不能一并清零)。
       const todoChanged = this.todoPrintNow() !== this.batchTodoPrint;
       const ledgerNow = this.todoLedger();
       if (todoChanged || ledgerNow.active.length || ledgerNow.blocked.length) this.todoReminders = 0;
+      if (todoChanged || ledgerNow.active.length) this.blockedReminders = 0;
       const resumed = !!this.core && this.resumeFromLedger(calls, spoke, task, work);
       const todoReminded = !resumed && !!this.core && task && (work > 0 || hasReads)
         && !ledgerNow.active.length && !ledgerNow.blocked.length && !todoChanged
@@ -1048,8 +1058,19 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           'notice',
         );
       }
+      const blockedReminded = !resumed && !todoReminded && !!this.core && task && (work > 0 || hasReads)
+        && !ledgerNow.active.length && ledgerNow.blocked.length > 0 && !todoChanged
+        && this.blockedReminders < TODO_REMINDER_LIMIT;
+      if (blockedReminded) {
+        this.blockedReminders++;
+        this.core?.injectInternal(
+          `[system] ${spoke === 0 ? 'First call pet_say with a one-line report (done / stuck / next). ' : ''}You worked on the person's request this turn, but every open entry in ${TODO_FILE} is marked blocked and ${TODO_FILE} did not change: if you are still continuing, remove the ⏸ blocked: marker from the entry you are working on and continue; if you are truly stuck, write what is missing into the blocked line, then end the turn.`,
+          'notice',
+        );
+      }
       this.prevBatchTodoReminded = todoReminded;
-      if (!this.core || resumed || todoReminded) return;
+      this.prevBatchBlockedReminded = blockedReminded;
+      if (!this.core || resumed || todoReminded || blockedReminded) return;
       if (spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
       if (work === 0 && !task && !this.nudgePending && calls < REPORT_CALLS_TRIGGER) return;
       this.reportNudges++;

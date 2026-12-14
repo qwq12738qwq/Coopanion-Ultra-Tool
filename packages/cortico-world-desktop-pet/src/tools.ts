@@ -29,7 +29,7 @@ export const petToolDecls = (language: Language = 'zh'): Array<Omit<ToolDef, 'ha
   {
     name: 'pet_ask',
     tags: ['speak'],
-    description: 'Show a question bubble with up to 3 options under it, plus by default a box for the person to write their own answer. Returns at once; the answer arrives later as an event, and so does closing the question unanswered. A new pet_say or pet_ask replaces a question not yet answered.',
+    description: 'Show a question bubble with up to 3 options under it, plus by default a box for the person to write their own answer. Returns at once; the answer arrives later as an event, and so does closing the question unanswered. A new pet_say or pet_ask replaces a question not yet answered. When you are truly stuck and see no way forward, use pet_ask to ask the person here; do not substitute a pet_say report for the question and then end the turn.',
     parameters: {
       type: 'object',
       properties: {

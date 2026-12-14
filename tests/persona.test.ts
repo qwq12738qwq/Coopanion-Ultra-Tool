@@ -758,8 +758,9 @@ describe('todo.md 任务账本自动续跑', () => {
     const writeTodo = (text: string) => writeFileSync(join(dir, TODO_FILE), text, 'utf8');
     const resumes = () => injected.filter((t) => t.includes('Open goals'));
     const blankTodoNotes = () => injected.filter((t) => t.includes('has no record of it'));
+    const blockedNotes = () => injected.filter((t) => t.includes('every open entry'));
     const taskEvent = [{ type: 'desktop-pet.message' }];
-    return { dir, p, injected, call, batch, writeTodo, resumes, blankTodoNotes, taskEvent };
+    return { dir, p, injected, call, batch, writeTodo, resumes, blankTodoNotes, blockedNotes, taskEvent };
   }
 
   it('有 open 目标且本批做过调用时注入续跑(含目标文本、本批只注入一条)', async () => {
@@ -987,6 +988,83 @@ describe('todo.md 任务账本自动续跑', () => {
     expect(g.blankTodoNotes()).toHaveLength(3);
     await taskWrite('w4.md');
     expect(g.blankTodoNotes()).toHaveLength(3);
+  });
+
+  it('MEMORY_NOTE 写清 blocked 标记纪律:真等外部条件才标,恢复工作先删记号', () => {
+    expect(MEMORY_NOTE).toContain('Mark ⏸ blocked only while a real external condition is missing');
+    expect(MEMORY_NOTE).toContain('remove its ⏸ blocked: marker first');
+  });
+
+  it('任务批做着活、账本全 blocked 且 todo 未动时注入矛盾提醒,连击满 2 后第三批停(提醒次数即行为)', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the final numbers\n');
+    await g.batch(async () => { await g.call('write_file', { path: 'w0.md', content: 'x' }); }, g.taskEvent);
+    expect(g.blockedNotes()).toHaveLength(1);
+    expect(g.blockedNotes()[0]).toContain('First call pet_say');
+    expect(g.blockedNotes()[0]).toContain('remove the ⏸ blocked: marker');
+    expect(g.blockedNotes()[0]).toContain('what is missing');
+    expect(g.blankTodoNotes()).toHaveLength(0);
+    await g.batch(async () => {
+      await g.call('write_file', { path: 'w1.md', content: 'x' });
+      await g.call('fake_say', { script: 'still working' });
+    }, g.taskEvent);
+    expect(g.blockedNotes()).toHaveLength(2);
+    expect(g.blockedNotes()[1]).not.toContain('First call pet_say');
+    await g.batch(async () => { await g.call('write_file', { path: 'w2.md', content: 'x' }); }, g.taskEvent);
+    expect(g.blockedNotes()).toHaveLength(2);
+  });
+
+  it('矛盾批中模型改了 todo(仍全 blocked)时计数清零,下一矛盾批重新计数', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the final numbers\n');
+    const taskWrite = (path: string) => g.batch(async () => { await g.call('write_file', { path, content: 'x' }); }, g.taskEvent);
+    await taskWrite('w0.md');
+    expect(g.blockedNotes()).toHaveLength(1);
+    // 本批改 todo 文本但仍只有 blocked 条目:不触发矛盾提醒,连击清零。
+    await g.batch(async () => {
+      await g.call('write_file', { path: TODO_FILE, content: '# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the revised numbers\n' });
+    }, g.taskEvent);
+    expect(g.blockedNotes()).toHaveLength(1);
+    await taskWrite('w1.md');
+    expect(g.blockedNotes()).toHaveLength(2);
+    await taskWrite('w2.md');
+    expect(g.blockedNotes()).toHaveLength(3);
+    await taskWrite('w3.md');
+    expect(g.blockedNotes()).toHaveLength(3);
+  });
+
+  it('新用户任务批在上一批未触发矛盾提醒时清零连击:隔非任务批后重新计 2 次', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the final numbers\n');
+    const taskWrite = (path: string) => g.batch(async () => { await g.call('write_file', { path, content: 'x' }); }, g.taskEvent);
+    await taskWrite('w0.md');
+    expect(g.blockedNotes()).toHaveLength(1);
+    await g.batch(async () => { await g.call('write_file', { path: 'w1.md', content: 'x' }); });
+    expect(g.blockedNotes()).toHaveLength(1);
+    await taskWrite('w2.md');
+    expect(g.blockedNotes()).toHaveLength(2);
+    await taskWrite('w3.md');
+    expect(g.blockedNotes()).toHaveLength(3);
+    await taskWrite('w4.md');
+    expect(g.blockedNotes()).toHaveLength(3);
+  });
+
+  it('矛盾提醒在这些情形不触发:active 走续跑、非任务批、纯空任务批', async () => {
+    const active = ledgerPersona();
+    active.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n- [ ] 2026-12-12 waiting on the venue ⏸ blocked: need their reply\n');
+    await active.batch(async () => { await active.call('write_file', { path: 'a.md', content: 'x' }); }, active.taskEvent);
+    expect(active.resumes()).toHaveLength(1);
+    expect(active.blockedNotes()).toHaveLength(0);
+
+    const plain = ledgerPersona();
+    plain.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the final numbers\n');
+    await plain.batch(async () => { await plain.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(plain.blockedNotes()).toHaveLength(0);
+
+    const empty = ledgerPersona();
+    empty.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report ⏸ blocked: need the final numbers\n');
+    await empty.batch(async () => {}, empty.taskEvent);
+    expect(empty.blockedNotes()).toHaveLength(0);
   });
 });
 

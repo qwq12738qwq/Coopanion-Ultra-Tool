@@ -15,6 +15,7 @@ import { FakePage } from './helpers/page.ts';
 import { ScriptedModel, startBot } from './helpers/harness.ts';
 import { HOST_ENV } from '../src/window-host.ts';
 import { petText } from '../src/i18n/index.ts';
+import { petToolDecls } from '../src/tools.ts';
 
 const ctx = { role: 'main', log: new FakeHost().log };
 
@@ -77,6 +78,12 @@ async function windowPage(world: DesktopPetWorld): Promise<FakePage> {
 }
 
 describe('definition', () => {
+  it('pet_ask 的描述指引真卡住时提问,不要用汇报代替提问后结束回合', () => {
+    const ask = petToolDecls().find((d) => d.name === 'pet_ask')!;
+    expect(ask.description).toContain('truly stuck');
+    expect(ask.description).toContain('do not substitute a pet_say report');
+  });
+
   it('passes the extension dry mount', async () => {
     const report = await dryMountWorld(DESKTOP_PET as never, { scratchDir: mkdtempSync(join(tmpdir(), 'pet-dry-')), packageDir: fileURLToPath(new URL('../', import.meta.url)), hasWebUiClient: true });
     expect(report.failures).toEqual([]);
