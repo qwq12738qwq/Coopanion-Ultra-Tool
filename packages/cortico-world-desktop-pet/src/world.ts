@@ -163,6 +163,74 @@ const serviceIdFor = (spec: string): string => {
 const MCP_START_TIMEOUT_MS = 15_000;
 /** The tool names this World declares itself, MCP apart; a service tool may not take one of them. */
 const OWN_TOOL_NAMES: ReadonlySet<string> = new Set([...petToolDecls().map((d) => d.name), ...CUA_TOOL_DECLS.map((d) => d.name), ...CUA_OFF_TOOL_DECLS.map((d) => d.name)]);
+
+/**
+ * The mounted descriptions of the three MCP meta tools the model calls directly. Service tools are not in its
+ * table individually (the Persona leaves only these meta tools of the `mcp_` names), so the descriptions carry
+ * the list-then-call path and, for registering, the shape a new service is asked to follow.
+ */
+const MCP_META_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  mcp_register: 'Development mode only: registering a service is unavailable in normal MCP mode. Register an MCP service of your own, or replace one you registered before; at least one file is required, files go under the id\'s own directory (`index.mjs` runs as `node index.mjs` unless a transport is given), and the call succeeds only once the service answers a tool listing. One service per external system. Name each tool verb-object style, and describe it with its source, whether it needs a logged-in session, its input, its output and any side effects. The receipt names the service and its tools, callable from the next turn; a failure gives the service\'s own words so the code can be corrected and registered again. An id the person installed is refused.',
+  mcp_list: 'List the MCP services: id and name, who installed each, whether it is running or failed and why, and each tool with its parameters (name, short type, * for required) and its description\'s first line. Call this before registering a new service to see what already exists. A service\'s tools are not in your tool table individually; call them with `mcp_call` by service id, tool name and arguments.',
+  mcp_call: 'Call `mcp_list` first to find the service id, tool name and parameters, then call the tool here with id, tool and args. A service\'s tools are not in your tool table individually; `mcp_call` is how they are called. The receipt is what the service returned, or why it could not be called: no such service, no such tool, the service is not running, or it did not answer in time.',
+};
+
+/** The short type names a parameter hint keeps; anything else in a tool's schema reads as `any`. */
+const MCP_PARAM_TYPES: ReadonlySet<string> = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array']);
+/** Longest description first line `mcp_list` carries per tool. */
+const MCP_DESCRIPTION_FIRST_LINE_MAX = 120;
+
+/** The short type name of one schema property: its declared type, else the first known type among its alternatives, else `any`. */
+function shortParamTypeOf(property: unknown): string {
+  if (!property || typeof property !== 'object') return 'any';
+  const record = property as Record<string, unknown>;
+  const knownOf = (value: unknown): string | null => {
+    if (typeof value === 'string') return MCP_PARAM_TYPES.has(value) ? value : null;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const known = knownOf(item);
+        if (known) return known;
+      }
+    }
+    return null;
+  };
+  const declared = knownOf(record.type);
+  if (declared) return declared;
+  for (const key of ['anyOf', 'oneOf'] as const) {
+    const branches = record[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) {
+      if (!branch || typeof branch !== 'object') continue;
+      const known = knownOf((branch as Record<string, unknown>).type);
+      if (known) return known;
+    }
+  }
+  return 'any';
+}
+
+/** The top-level parameters of a tool schema as `name*: type` hints (`*` marks required ones); nested schemas are not opened. */
+function mcpParamHint(parameters: unknown): string {
+  if (!parameters || typeof parameters !== 'object') return '';
+  const schema = parameters as Record<string, unknown>;
+  const properties = schema.properties && typeof schema.properties === 'object' && !Array.isArray(schema.properties)
+    ? schema.properties as Record<string, unknown> : {};
+  const required = new Set(Array.isArray(schema.required) ? schema.required.filter((r): r is string => typeof r === 'string') : []);
+  return Object.entries(properties).map(([name, property]) => `${name}${required.has(name) ? '*' : ''}: ${shortParamTypeOf(property)}`).join(', ');
+}
+
+/** The first non-empty line of a tool description, cut to about 120 characters. */
+function mcpDescriptionFirstLine(description: unknown): string {
+  if (typeof description !== 'string') return '';
+  const line = description.split(/\r?\n/).map((l) => l.trim()).find((l) => l) ?? '';
+  return line.length > MCP_DESCRIPTION_FIRST_LINE_MAX ? `${line.slice(0, MCP_DESCRIPTION_FIRST_LINE_MAX).trimEnd()}…` : line;
+}
+
+/** The word tokens of a tool name: lower-cased, split on non-alphanumerics and on camel-case boundaries. */
+function mcpNameTokens(name: string): string[] {
+  const spaced = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+  return spaced.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t !== '');
+}
+
 /** Holidays the bot is told of, by the person's local date: `MM-DD` every year, `YYYY-MM-DD` once. */
 const HOLIDAYS: Record<keyof ModelText['holiday'], string> = { christmas: '12-25', newYear2027: '2027-01-01' };
 const HOLIDAY_TYPE = 'desktop-pet.holiday';
@@ -2429,7 +2497,12 @@ export class DesktopPetWorld implements World {
       mcp_list: () => Promise.resolve(this.mcpListOutcome()),
       mcp_call: (args, ctx) => this.mcpCall(args, ctx),
     };
-    const decls = petToolDecls(this.appLanguage).map((decl) => ({ ...decl, handler: handlers[decl.name], ...(decl.name === 'pet_move_to' ? { interruptible: true } : {}) }));
+    const decls = petToolDecls(this.appLanguage).map((decl) => ({
+      ...decl,
+      description: MCP_META_DESCRIPTIONS[decl.name] ?? decl.description,
+      handler: handlers[decl.name],
+      ...(decl.name === 'pet_move_to' ? { interruptible: true } : {}),
+    }));
     const own = this.cuaOn ? [...decls, ...this.cua.tools()]
       : this.cuaCanOpen ? [...decls, ...CUA_OFF_TOOL_DECLS.map((decl) => ({ ...decl, handler: handlers[decl.name] }))] : decls;
     return [...own, ...this.mcpTools()];
@@ -2541,7 +2614,37 @@ export class DesktopPetWorld implements World {
     // the registry writes `files` first and then `manifest.json`; a failure clears the directory it made
     const result = await this.mcp.register(record, { files: files.files });
     if (!result.ok) return { text: t.mcpFailed('mcp_register', result.reason), failed: true };
-    return { text: t.mcpRegistered(id, result.service.name, result.service.tools.map((tool) => tool.worldName), existing !== null) };
+    const registered = t.mcpRegistered(id, result.service.name, result.service.tools.map((tool) => tool.worldName), existing !== null);
+    return { text: `${registered}${this.mcpCostNote(id, result.service.tools.map((tool) => tool.name))}` };
+  }
+
+  /**
+   * The cost note appended to a register receipt: how many services and tools there are now, and the existing
+   * tools (on other services) whose names share the most word tokens with the new service's tool names.
+   * Token overlap only, top three, ties by fewer tokens then service id and tool name; no overlap, no segment.
+   */
+  private mcpCostNote(id: string, newToolNames: readonly string[]): string {
+    if (!this.mcp) return '';
+    try {
+      const services = this.mcp.services();
+      const toolTotal = services.reduce((sum, s) => sum + s.tools.length, 0);
+      const fresh = new Set(newToolNames.flatMap((name) => mcpNameTokens(name)));
+      const candidates = services.filter((s) => s.id !== id)
+        .flatMap((s) => s.tools.map((tool) => {
+          const tokens = new Set(mcpNameTokens(tool.name));
+          return { service: s, tool, overlap: [...fresh].filter((token) => tokens.has(token)).length, size: tokens.size };
+        }))
+        .filter((c) => c.overlap > 0)
+        .sort((a, b) => b.overlap - a.overlap || a.size - b.size
+          || a.service.id.localeCompare(b.service.id) || a.tool.name.localeCompare(b.tool.name));
+      const top = candidates.slice(0, 3);
+      const label = (s: McpServiceState): string => s.name && s.name !== s.id ? `${s.name} (${s.id})` : s.id;
+      return ` Totals now: ${services.length} MCP service${services.length === 1 ? '' : 's'}, ${toolTotal} tool${toolTotal === 1 ? '' : 's'}.`
+        + (top.length ? ` Closest existing tools to the new ones: ${top.map((c) => `${c.tool.name} on ${label(c.service)}`).join(', ')}.` : '');
+    } catch (err) {
+      this.log?.warn('MCP 注册回执的总数与相似工具读取失败,只给注册结果', err);
+      return '';
+    }
   }
 
   /** `mcp_unregister`: a pet service only; the person's installs are refused with the reason. */
@@ -2558,9 +2661,38 @@ export class DesktopPetWorld implements World {
     return { text: t.mcpUnregistered(id, state.name) };
   }
 
-  /** `mcp_list`: the same table `{{pet.mcp}}` shows, as a receipt. */
+  /** `mcp_list`: the same table `{{pet.mcp}}` shows, as a receipt, with each tool's parameters and description's first line under it. */
   private mcpListOutcome(): ToolOutcome {
-    return { text: this.t.mcpList(this.userName, this.mcpLines()) };
+    const listed = this.t.mcpList(this.userName, this.mcpLines());
+    const details = this.mcpToolDetails();
+    return { text: details ? `${listed}\n\n${details}` : listed };
+  }
+
+  /**
+   * Per service, one line per tool: its bare name (the one `mcp_call` takes), its top-level parameters as
+   * hints and its description's first line. The hints come from the registry's cached tool definitions —
+   * the views `services()` carries hold no schema — joined to each tool by its World name.
+   */
+  private mcpToolDetails(): string {
+    if (!this.mcp) return '';
+    try {
+      const defs = new Map(this.mcp.toolDefs().map((def) => [def.name, def]));
+      const groups: string[] = [];
+      for (const service of this.mcp.services()) {
+        if (!service.tools.length) continue;
+        const lines = service.tools.map((tool) => {
+          const def = defs.get(tool.worldName);
+          const hint = mcpParamHint(def?.parameters);
+          const firstLine = mcpDescriptionFirstLine(tool.description) || mcpDescriptionFirstLine(def?.description);
+          return `  - ${hint ? `${tool.name}(${hint})` : tool.name}${firstLine ? ` — ${firstLine}` : ''}`;
+        });
+        groups.push(`- ${service.id} (${service.name})\n${lines.join('\n')}`);
+      }
+      return groups.length ? `Tool details (* = required):\n${groups.join('\n')}` : '';
+    } catch (err) {
+      this.log?.warn('MCP 工具明细读取失败,mcp_list 只给表格', err);
+      return '';
+    }
   }
 
   /** `mcp_call`: a tool of one service, by the service's own tool name. */

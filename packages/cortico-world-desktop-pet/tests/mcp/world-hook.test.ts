@@ -171,6 +171,10 @@ describe('a service in mcpDir', () => {
     const mcp = (await world.envPromptVars())['pet.mcp'];
     expect(mcp).toContain('fixture');
     expect(mcp).toContain('mcp_fixture_echo');
+    const list = world.tools().find((t) => t.name === 'mcp_list')!;
+    const out = await list.handler!({}, {} as never) as { text: string };
+    expect(out.text).toContain('echo(text: string)');
+    expect(out.text).toContain('Echo the arguments back as text.');
   });
 
   it('rearranges a service left under pet/ and runs it from <id>/', async () => {
@@ -247,6 +251,73 @@ describe('the four MCP tools', () => {
     // listing is always answerable: an empty list is the truth, not an error
     expect(typeof await call('mcp_list') === 'string' ? '' : (await call('mcp_list') as { text: string }).text).toContain('There are no MCP services');
   });
+
+  it('meta tool descriptions say development-mode-only registering, list before creating, and call through mcp_call', async () => {
+    const world = makeWorld();
+    await world.start(new FakeHost());
+    const description = (name: string) => world.tools().find((t) => t.name === name)!.description;
+    expect(description('mcp_register')).toMatch(/^Development mode only/);
+    expect(description('mcp_register')).toContain('unavailable in normal MCP mode');
+    expect(description('mcp_register')).toContain('One service per external system');
+    expect(description('mcp_register')).toContain('verb-object');
+    expect(description('mcp_register')).toContain('logged-in session');
+    expect(description('mcp_register')).toContain('any side effects');
+    expect(description('mcp_list')).toContain('Call this before registering a new service');
+    expect(description('mcp_call')).toContain('Call `mcp_list` first');
+    expect(description('mcp_call')).toContain('not in your tool table individually');
+  });
+
+  it('mcp_list lists each tool\'s parameters with required marks and its description\'s first line, cut', async () => {
+    const world = makeWorld();
+    await world.start(new FakeHost());
+    const firstLine = `${'Search the documentation thoroughly. '.repeat(6)}ENDOFTHEFIRSTLINE`;
+    useRegistry(world, fakeRegistry({
+      tools: [{
+        name: 'mcp_fixture_search', tags: ['read'], description: 'The definition\'s own description.', handler: async () => ({ text: 'ok' }),
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            limit: { type: 'integer' },
+            filter: { type: 'object', properties: { nested: { type: 'string' } } },
+            odd: { type: 'mystery' },
+            flags: { anyOf: [{ type: 'array' }] },
+          },
+          required: ['query', 'filter'],
+        },
+      }],
+      services: [serviceState({
+        tools: [{ name: 'search', serverName: 'search', worldName: 'mcp_fixture_search', description: `${firstLine}\nsecond line stays out`, tags: ['read'] }],
+      })],
+    }));
+    const list = world.tools().find((t) => t.name === 'mcp_list')!;
+    const out = await list.handler!({}, {} as never) as { text: string };
+    // the existing table stays, the details are added under it
+    expect(out.text).toContain('mcp_fixture_search');
+    expect(out.text).toContain('search(query*: string, limit: integer, filter*: object, odd: any, flags: array)');
+    expect(out.text).not.toContain('nested');
+    expect(out.text).toContain(firstLine.slice(0, 120));
+    expect(out.text).not.toContain('ENDOFTHEFIRSTLINE');
+    expect(out.text).not.toContain('second line stays out');
+  });
+
+  it('mcp_call still forwards by service id, tool name and args', async () => {
+    const world = makeWorld();
+    await world.start(new FakeHost());
+    const seen: unknown[] = [];
+    const registry = {
+      ...fakeRegistry(),
+      call: async (id: string, tool: string, args: unknown) => {
+        seen.push([id, tool, args]);
+        return { text: 'called echo' };
+      },
+    } as unknown as McpRegistry;
+    useRegistry(world, registry);
+    const call = world.tools().find((t) => t.name === 'mcp_call')!;
+    const out = await call.handler!({ id: 'fixture', tool: 'echo', args: { text: 'hi' } }, {} as never) as { text: string };
+    expect(out.text).toBe('called echo');
+    expect(seen).toEqual([['fixture', 'echo', { text: 'hi' }]]);
+  });
 });
 
 describe('mcp_register files', () => {
@@ -265,6 +336,55 @@ describe('mcp_register files', () => {
       expect((out as { text: string }).text).toContain('Registering a service takes at least one file');
     }
     expect(existsSync(join(mcpDir, 'empty'))).toBe(false);
+  });
+
+  it('a successful receipt adds service and tool totals and the closest existing tools by name tokens', async () => {
+    const world = makeWorld({ mcpDir: tempDir() });
+    await world.start(new FakeHost());
+    const view = (name: string, worldName: string) => ({ name, serverName: name, worldName, description: '', tags: ['read'] });
+    const docs = serviceState({
+      id: 'docs', name: 'Docs',
+      tools: [view('readDocument', 'mcp_docs_readdocument'), view('searchDocs', 'mcp_docs_searchdocs')],
+    });
+    const mail = serviceState({ id: 'mail', name: 'Mail', tools: [view('readMail', 'mcp_mail_readmail')] });
+    const freshTools = [view('readFile', 'mcp_notes_readfile'), view('writeNote', 'mcp_notes_writenote')];
+    const registry = {
+      ...fakeRegistry(),
+      services: () => [docs, mail, serviceState({ id: 'notes', name: 'Notes', owner: 'pet', tools: freshTools })],
+      register: async (record: McpServiceRecord) => ({ ok: true, service: { id: record.id, name: record.name, tools: freshTools } }),
+    } as unknown as McpRegistry;
+    useRegistry(world, registry);
+    const register = world.tools().find((t) => t.name === 'mcp_register')!;
+    const out = await register.handler!({ id: 'notes', name: 'Notes', files: [{ path: 'index.mjs', content: 'x' }] }, {} as never) as { text: string; failed?: boolean };
+    expect(out.failed).toBeUndefined();
+    expect(out.text).toContain('Registered the MCP service Notes (notes) with 2 tools');
+    expect(out.text).toContain('Totals now: 3 MCP services, 5 tools.');
+    expect(out.text).toContain('readDocument on Docs (docs)');
+    expect(out.text).toContain('readMail on Mail (mail)');
+    expect(out.text.indexOf('readDocument')).toBeLessThan(out.text.indexOf('readMail'));
+    expect(out.text).not.toContain('searchDocs');
+  });
+
+  it('a successful receipt with no shared name tokens adds only the totals', async () => {
+    const world = makeWorld({ mcpDir: tempDir() });
+    await world.start(new FakeHost());
+    const view = (name: string, worldName: string) => ({ name, serverName: name, worldName, description: '', tags: ['read'] });
+    const docs = serviceState({
+      id: 'docs', name: 'Docs',
+      tools: [view('readDocument', 'mcp_docs_readdocument'), view('searchDocs', 'mcp_docs_searchdocs')],
+    });
+    const freshTools = [view('zztop', 'mcp_misc_zztop')];
+    const registry = {
+      ...fakeRegistry(),
+      services: () => [docs, serviceState({ id: 'misc', name: 'Misc', owner: 'pet', tools: freshTools })],
+      register: async (record: McpServiceRecord) => ({ ok: true, service: { id: record.id, name: record.name, tools: freshTools } }),
+    } as unknown as McpRegistry;
+    useRegistry(world, registry);
+    const register = world.tools().find((t) => t.name === 'mcp_register')!;
+    const out = await register.handler!({ id: 'misc', name: 'Misc', files: [{ path: 'index.mjs', content: 'x' }] }, {} as never) as { text: string; failed?: boolean };
+    expect(out.failed).toBeUndefined();
+    expect(out.text).toContain('Totals now: 2 MCP services, 3 tools.');
+    expect(out.text).not.toContain('Closest existing tools');
   });
 });
 

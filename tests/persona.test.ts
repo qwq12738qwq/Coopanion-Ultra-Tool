@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import type { ToolDef } from 'cortico/core/types.ts';
 import { CORMINI_CONTEXT_DEFAULTS, Cormini } from '../vendor/cortico/bots/cormini/persona/persona.ts';
 import { gitInstalled } from '../vendor/cortico/bots/cormini/persona/workspaceGit.ts';
-import { ARCHIVE_DIR, AUTHOR_APP, AUTHOR_COO, PARTNER_DIR, PARTNER_FILE, PARTNER_NOTE, SNAPSHOT_TAG, TODO_FILE, arrangePartner, coopanionPersona, deliveryLine, lastUserInstruction } from '../core/persona.ts';
+import { ARCHIVE_DIR, AUTHOR_APP, AUTHOR_COO, MEMORY_NOTE, PARTNER_DIR, PARTNER_FILE, PARTNER_NOTE, SNAPSHOT_TAG, TODO_FILE, arrangePartner, coopanionPersona, deliveryLine, lastUserInstruction } from '../core/persona.ts';
 
 const CoopanionPersona = coopanionPersona(Cormini);
 const ctx = { role: 'main', log: { emit: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {} } } as never;
@@ -1118,27 +1118,46 @@ describe('MCP 模式', () => {
     return { dir, p, ref, store, called, injected, defs, call, batch, wake, modeEvent, saves: () => saves };
   }
 
-  it('normal 批工具表仅排除生命周期工具,已注册 MCP 工具(未标注/act)全保留;dev 批全在', async () => {
+  it('两模式工具表成员与顺序完全一致:元工具四件常驻两模式,直连扁平工具不在表里', async () => {
+    expect(MEMORY_NOTE).toContain('call `mcp_list` to inventory what exists');
+    expect(MEMORY_NOTE).toContain('in the same source and login context');
     const n = modePersona({ mode: 'normal' });
     await n.batch(async () => {});
     const names = n.defs().map((t) => t.name);
-    for (const gone of ['mcp_register', 'mcp_unregister']) expect(names).not.toContain(gone);
-    for (const kept of ['mcp_svc_writething', 'mcp_svc_readthing', 'mcp_list', 'mcp_call', 'write_file', 'read_file']) expect(names).toContain(kept);
+    for (const gone of ['mcp_svc_readthing', 'mcp_svc_writething']) expect(names).not.toContain(gone);
+    for (const kept of ['mcp_list', 'mcp_call', 'mcp_register', 'mcp_unregister', 'write_file', 'read_file']) expect(names).toContain(kept);
     const d = modePersona({ mode: 'dev' });
     await d.batch(async () => {});
-    const dnames = d.defs().map((t) => t.name);
-    for (const kept of ['mcp_register', 'mcp_unregister', 'mcp_svc_writething']) expect(dnames).toContain(kept);
+    expect(d.defs().map((t) => t.name)).toEqual(names);
   });
 
-  it('normal 下 mcp_call 内层写/act 工具与直调写类 MCP 全放行执行,内层未找到亦放行', async () => {
+  it('注册/注销两模式都在表里,normal 执行仍被拒、dev 执行放行', async () => {
+    const n = modePersona({ mode: 'normal' });
+    await n.batch(async () => {
+      for (const name of ['mcp_register', 'mcp_unregister']) {
+        const out = await n.call(name, { id: 'x', name: 'X', files: [] }) as { text: string; failed?: boolean };
+        expect(out.failed).toBe(true);
+        expect(out.text).toContain('normal');
+      }
+    });
+    expect(n.called).toEqual([]);
+    const d = modePersona({ mode: 'dev' });
+    await d.batch(async () => {
+      expect(await d.call('mcp_register', { id: 'x', name: 'X', files: [] })).toBe('ok');
+      expect(await d.call('mcp_unregister', { id: 'x' })).toBe('ok');
+    });
+    expect(d.called).toEqual(['mcp_register', 'mcp_unregister']);
+  });
+
+  it('normal 下 mcp_call 内层写/act 工具与未找到的内层工具全放行执行', async () => {
     const m = modePersona({ mode: 'normal' });
     await m.batch(async () => {
+      expect(m.defs().map((t) => t.name)).not.toContain('mcp_svc_writething');
       expect(await m.call('mcp_call', { id: 'svc', tool: 'writeThing', args: {} })).toBe('ok');
-      expect(await m.call('mcp_svc_writething', {})).toBe('ok');
       expect(await m.call('mcp_call', { id: 'svc', tool: 'readThing', args: {} })).toBe('ok');
       expect(await m.call('mcp_call', { id: 'svc', tool: 'missingThing', args: {} })).toBe('ok');
     });
-    expect(m.called).toEqual(['mcp_call', 'mcp_svc_writething', 'mcp_call', 'mcp_call']);
+    expect(m.called).toEqual(['mcp_call', 'mcp_call', 'mcp_call']);
   });
 
   it('dev 批捕获的生命周期 handler 在 normal 新批被执行拦截拒收', async () => {
@@ -1171,6 +1190,12 @@ describe('MCP 模式', () => {
       expect(existsSync(join(m.dir, 'a.md'))).toBe(true);
       expect(await m.call('write_file', { path: 'todo.md', content: '# x' })).toBe('[written] todo.md');
     });
+    const d = modePersona({ mode: 'dev' });
+    mkdirSync(join(d.dir, 'mcp', 'svc'), { recursive: true });
+    await d.batch(async () => {
+      expect(await d.call('write_file', { path: 'mcp/svc/new.mjs', content: 'x' })).toBe('[written] mcp/svc/new.mjs');
+    });
+    expect(existsSync(join(d.dir, 'mcp', 'svc', 'new.mjs'))).toBe(true);
   });
 
   it('批中切 normal 不影响本批冻结(生命周期本批仍可用),下一批生效', async () => {
@@ -1185,7 +1210,7 @@ describe('MCP 模式', () => {
       const out = await regDef.handler!({ id: 'x', name: 'X', files: [] }, ctx) as { failed?: boolean };
       expect(out.failed).toBe(true);
     });
-    expect(m.defs().map((t) => t.name)).not.toContain('mcp_register');
+    expect(m.defs().map((t) => t.name)).toContain('mcp_register');
   });
 
   it('模式注记首批一次、切换批一次、未切换不重复', async () => {
@@ -1204,12 +1229,12 @@ describe('MCP 模式', () => {
     expect(notes()).toHaveLength(2);
   });
 
-  it('piggyback 模式事件到达批已按新模式生效(注记与表过滤同批)', async () => {
+  it('piggyback 模式事件到达批已按新模式生效(注记同批,工具表两模式一致)', async () => {
     const m = modePersona({ mode: 'dev' });
     await m.batch(async () => { await m.call('write_file', { path: 'a.md', content: 'x' }); });
     m.ref.mode = 'normal';
     await m.batch(async () => {
-      expect(m.defs().map((t) => t.name)).not.toContain('mcp_register');
+      expect(m.defs().map((t) => t.name)).toContain('mcp_register');
     }, m.modeEvent('normal'));
     expect(m.injected.filter((t) => t.includes('registered MCP tools remain callable'))).toHaveLength(1);
   });

@@ -68,6 +68,7 @@ export const MEMORY_NOTE = [
     + 'Each batch of new events comes with its date.',
   `- When a file grows long, move its older lines into ${ARCHIVE_DIR}/ with move_file (offset and limit); move finished files `
     + `and folders there whole. ${ARCHIVE_DIR}/ shows below as one line, and grep_files still searches it.`,
+  '- Before creating a new MCP service, call `mcp_list` to inventory what exists; reuse an existing tool when it covers the need in the same source and login context.',
 ].join('\n');
 /** Commits of Coo's own writes. */
 export const AUTHOR_COO: GitAuthor = { name: 'coo', email: 'coo@persona.local' };
@@ -315,6 +316,8 @@ export interface CoopanionPersonaOptions extends CorminiOptions { mcpModeRef?: M
 const MODE_EVENT_TYPE = 'desktop-pet.mode';
 /** MCP 生命周期工具名(世界工具定义):普通模式隔离的正是这两样(加服务代码写入),已注册工具调用全放行。 */
 const MCP_LIFECYCLE_TOOLS: ReadonlySet<string> = new Set(['mcp_register', 'mcp_unregister']);
+/** 常驻模型的 MCP 元工具四件:直连扁平工具(`mcp_<服务>_<工具>`)不进工具表,经 `mcp_call` 按服务 id 与工具名调用;两模式成员与顺序一致。 */
+const MCP_META_TOOLS: ReadonlySet<string> = new Set(['mcp_list', 'mcp_call', 'mcp_register', 'mcp_unregister']);
 /** 宠物文件写类工具:参数路径指向 mcp/ 时普通模式拒收(read_file/list_files/glob_files/grep_files 只读不在此列)。 */
 const FILE_WRITE_TOOLS: ReadonlySet<string> = new Set(['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob']);
 
@@ -400,7 +403,7 @@ export function coopanionPersona(Base: typeof Cormini) {
     private mainToolsSource: (() => ToolDef[]) | null = null;
     /** 装配层共享的 MCP 模式状态(单一对象,Persona 与桌宠 World 共用);缺省自建 dev。 */
     private readonly modeRef: McpModeRef;
-    /** 本批冻结的模式:批开始从 modeRef 取快照,整批过滤与拦截读它,批中切换下一批生效。 */
+    /** 本批冻结的模式:批开始从 modeRef 取快照,整批执行拦截读它,批中切换下一批生效。 */
     private batchMode: McpMode = 'dev';
     /** 上次已注记给模型的模式;与 batchMode 不同时注记一次,null 为尚未注记。 */
     private lastNotedMode: McpMode | null = null;
@@ -734,7 +737,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
 
     private countedTools(tools: () => ToolDef[]): ToolDef[] {
       return tools()
-        .filter((def) => this.batchMode !== 'normal' || !MCP_LIFECYCLE_TOOLS.has(def.name))
+        .filter((def) => !def.name.startsWith('mcp_') || MCP_META_TOOLS.has(def.name))
         .map((def) => {
         const handler = def.handler;
         if (!handler) return def;
