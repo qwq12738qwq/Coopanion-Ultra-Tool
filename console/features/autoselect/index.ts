@@ -163,14 +163,15 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     reflow?.play();
   }
 
-  // Dragging by the grip reorders the cards (console/base/drag.ts, as on the providers page,
-  // which drags whole cards; here only the grip lifts one); the up/down buttons mirror it for keyboards.
+  // Dragging reorders the cards (console/base/drag.ts, wired exactly as on the providers page:
+  // a press anywhere on the card lifts it, controls excluded; the grip is the visible handle).
+  // The up/down buttons mirror it for keyboards.
   let dragged: HTMLElement | null = null;
   let beforeNames: string[] = [];
   dragList(listEl, {
     pick(target) {
-      const grip = target.closest('.autoselect-grip');
-      return grip ? grip.closest<HTMLElement>('.connection-card') : null;
+      if (target.closest('button, a, input, select, textarea')) return null;
+      return target.closest<HTMLElement>('.connection-card');
     },
     lifted(el) { dragged = el; beforeNames = state ? [...state.modes[state.mode].order] : []; },
     locate(y) {

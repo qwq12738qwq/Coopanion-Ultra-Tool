@@ -1,4 +1,9 @@
-/* 自动选择页专有控件的最小布局：卡片、事实格、状态与拖动副本全部复用供应商卡样式（styles.css 的 .connection-*），此处只补供应商页没有对应物的手柄与动作行。 */
+/* 自动选择页：pane 高度链比照供应商设置 pane（styles.css 的 .featureslot-providers > .provider-settings）——
+   pane 占满 slot 的 flex 高度，卡片列表（.connection-cards，flex:1/min-height:0/overflow-y:auto）自己滚动，
+   其余子项不收缩；页脚固定在 pane 底部。其余卡片样式全部复用供应商卡规则（.connection-*），
+   此处只补供应商页没有对应物的手柄与动作行。 */
+.featureslot-providers > .provider-autoselect:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.provider-autoselect > :not(.connection-cards) { flex: none; }
 .autoselect-controls { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .autoselect-threshold { width: 72px; }
 .autoselect-grip { cursor: grab; touch-action: none; user-select: none; color: var(--ink-dim); margin-right: 6px; }
