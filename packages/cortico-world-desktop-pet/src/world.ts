@@ -2661,7 +2661,7 @@ export class DesktopPetWorld implements World {
     return { text: t.mcpUnregistered(id, state.name) };
   }
 
-  /** `mcp_list`: the same table `{{pet.mcp}}` shows, as a receipt, with each tool's parameters and description's first line under it. */
+  /** `mcp_list`: the live table of services, with each tool's parameters and description's first line under it. */
   private mcpListOutcome(): ToolOutcome {
     const listed = this.t.mcpList(this.userName, this.mcpLines());
     const details = this.mcpToolDetails();
@@ -3013,11 +3013,11 @@ export class DesktopPetWorld implements World {
       'pet.self': this.selfText(),
       'pet.chat': this.opts.controls?.openChat ? t.chatPage(user) : '',
       'pet.reply': reply ? t.reply(user, reply) : '',
-      'pet.mcp': t.mcp(user, this.mcpLines()),
+      'pet.mcp': t.mcp(),
     };
   }
 
-  /** `{{pet.mcp}}`: the services and the tools each adds; the registry's cache, never a connection. */
+  /** The services as `mcp_list` and the MCP panel list them; the registry's cache, never a connection. */
   private mcpLines(): McpServiceLine[] {
     if (!this.mcp) return [];
     try {
@@ -3026,7 +3026,7 @@ export class DesktopPetWorld implements World {
         tools: s.tools.map((tool) => tool.worldName),
       }));
     } catch (err) {
-      this.log?.warn('MCP 服务状态读取失败,环境提示词里不列服务', err);
+      this.log?.warn('MCP 服务状态读取失败,mcp_list 只给空表', err);
       return [];
     }
   }

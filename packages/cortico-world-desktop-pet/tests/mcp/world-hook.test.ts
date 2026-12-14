@@ -125,33 +125,31 @@ describe('tools()', () => {
 });
 
 describe('{{pet.mcp}}', () => {
-  it('names each service, who installed it, its state and its tools', async () => {
+  it('is the same static text whatever services exist, and enumerates none of them', async () => {
     const world = makeWorld();
     await world.start(new FakeHost());
+    const noRegistry = (await world.envPromptVars())['pet.mcp'];
+    useRegistry(world, fakeRegistry({ services: [] }));
+    const empty = (await world.envPromptVars())['pet.mcp'];
     useRegistry(world, fakeRegistry({
       services: [
-        serviceState({ id: 'notes', name: 'Notes', owner: 'pet' }),
-        serviceState({ id: 'mail', name: 'Mail', owner: 'user', status: 'error', error: 'exited with code 1', tools: [] }),
+        serviceState({ id: 'svc-alpha', name: 'Alpha', owner: 'pet' }),
+        serviceState({ id: 'svc-beta', name: 'Beta', owner: 'user', status: 'error', error: 'exited with code 1', tools: [] }),
       ],
     }));
-    const vars = await world.envPromptVars();
-    const mcp = vars['pet.mcp'];
-    expect(mcp).toContain('notes');
-    expect(mcp).toContain('Notes');
-    expect(mcp).toContain('mcp_fixture_echo');
-    expect(mcp).toContain('mail');
-    expect(mcp).toContain('exited with code 1');
-    // the two owners read differently: only one of them may be changed by the bot
-    expect(mcp).toContain('桌宠注册');
-    expect(mcp).toContain('使用者安装');
-  });
-
-  it('is empty without a service, so its line in the template disappears', async () => {
-    const world = makeWorld();
-    await world.start(new FakeHost());
-    expect((await world.envPromptVars())['pet.mcp']).toBe('');
-    useRegistry(world, fakeRegistry({ services: [] }));
-    expect((await world.envPromptVars())['pet.mcp']).toBe('');
+    const listed = (await world.envPromptVars())['pet.mcp'];
+    expect(empty).toBe(noRegistry);
+    expect(listed).toBe(noRegistry);
+    // the one static sentence points at the live list and the call by id, bare tool name and arguments
+    expect(listed).toContain('inventoried with `mcp_list`');
+    expect(listed).toContain('called through `mcp_call` by service id, bare tool name and arguments');
+    expect(listed).toContain('not enumerated here');
+    expect(listed).toContain('through `mcp_call` by service id and bare tool name');
+    expect(listed).not.toContain('framework prefixes them');
+    // no service, owner, state or tool of the fed sets reaches the prefix
+    for (const gone of ['svc-alpha', 'Alpha', 'svc-beta', 'Beta', 'mcp_fixture_echo', 'exited with code 1']) {
+      expect(listed).not.toContain(gone);
+    }
   });
 });
 
@@ -169,10 +167,12 @@ describe('a service in mcpDir', () => {
     await world.start(new FakeHost() as WorldHost);
     expect(toolNames(world)).toContain('mcp_fixture_echo');
     const mcp = (await world.envPromptVars())['pet.mcp'];
-    expect(mcp).toContain('fixture');
-    expect(mcp).toContain('mcp_fixture_echo');
+    // the static section enumerates nothing; the live list is the mcp_list receipt below
+    expect(mcp).not.toContain('fixture');
+    expect(mcp).not.toContain('mcp_fixture_echo');
     const list = world.tools().find((t) => t.name === 'mcp_list')!;
     const out = await list.handler!({}, {} as never) as { text: string };
+    expect(out.text).toContain('mcp_fixture_echo');
     expect(out.text).toContain('echo(text: string)');
     expect(out.text).toContain('Echo the arguments back as text.');
   });

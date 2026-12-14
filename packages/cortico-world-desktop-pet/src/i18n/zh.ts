@@ -253,7 +253,7 @@ export default {
       'pet.chat': '应用提供对话页时，对它的说明；没有时为空',
       'pet.reply': '应用语言既不是简体中文也不是英文时，让 bot 用那种语言说话的一句；否则为空',
       'pet.cua': '电脑操作一节：截图坐标、何时先询问使用者、让位规则；电脑操作关闭时为空',
-      'pet.mcp': 'MCP 服务与它们的工具，以及哪些能由 bot 自己增删；没有服务时为空',
+      'pet.mcp': 'MCP 服务的盘点与调用方式（经 mcp_list 盘点、mcp_call 调用，清单本身不在此枚举）',
     } as Record<string, string>,
     noGuide: '这个应用没有引导',
     unknownMethod: (name: string) => `未知方法 ${name}`,

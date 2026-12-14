@@ -46,9 +46,8 @@ export type NoPortrait = 'tab' | 'hidden' | 'no-body' | 'capture' | 'timeout' | 
 export const FIREWORKS_WORD = 'fireworks_2027';
 
 /**
- * One MCP service as the bot hears of it: what `{{pet.mcp}}`, the `mcp_list` receipt and the register and
- * unregister receipts are built from. `status` is the registry's own word for the running state; `tools`
- * are the World tool names it adds.
+ * One MCP service as the bot hears of it in the `mcp_list` receipt. `status` is the registry's own word for
+ * the running state; `tools` are the World tool names it adds.
  */
 export interface McpServiceLine {
   id: string;
@@ -73,7 +72,7 @@ const MCP_PROTOCOL_NOTE = [
   'A stdio service reads one JSON object per line from stdin and writes one per line to stdout, with nothing else on stdout.',
   'Answer `initialize` with { protocolVersion, capabilities: { tools: {} }, serverInfo }, `tools/list` with { tools: [{ name, description, inputSchema }] }, and `tools/call` with { content: [{ type: \'text\', text }] }.',
   'Every response repeats the request\'s `id`; a notification carries none and takes no response.',
-  'Declare tool names bare (`open`, not `mcp_<service>_open`): the framework prefixes them.',
+  'Declare tool names bare (`open`, not `mcp_<service>_open`): callers reach them through `mcp_call` by service id and bare tool name.',
   'Await an async handler before replying, or the reply is `{}`:',
   '',
   'let buf = \'\';',
@@ -90,11 +89,20 @@ const MCP_PROTOCOL_NOTE = [
 ].join('\n');
 
 /**
+ * The `{{pet.mcp}}` environment section, static in both tables: the services and tools are read live from
+ * `mcp_list`, so registering or removing a service changes nothing here. The protocol note follows the
+ * sentence, for writing a service of its own.
+ */
+const MCP_ENV_SECTION = '\n\n## MCP services\n\n'
+  + 'MCP services are inventoried with `mcp_list` and called through `mcp_call` by service id, bare tool name and arguments; the live list of services and their tools is read from `mcp_list`, not enumerated here.'
+  + '\n\n' + MCP_PROTOCOL_NOTE;
+
+/**
  * The MCP receipts as the bot reads them, in English in both tables: only the bot reads them.
- * `mcpList` is the table `{{pet.mcp}}` shows, with the reason each service is not running.
+ * `mcpList` is the live table of services, with the reason each service is not running.
  */
 const MCP_RECEIPTS = {
-  /** `mcp_list`: the same table `{{pet.mcp}}` shows, with the reason each service is not running. */
+  /** `mcp_list`: the live table of services, with the reason each service is not running. */
   mcpList: (user: string, services: readonly McpServiceLine[]) => (!services.length ? 'There are no MCP services.' : 'The MCP services right now:\n\n'
     + '| service | who installed it | state | tools |\n|---|---|---|---|\n' + mcpRows(services, 'registered by you', `installed by ${user}`)
     + (services.some((s) => s.owner === 'pet') ? '\n\nThe services you registered can be removed with `mcp_unregister`.' : '')
@@ -280,15 +288,8 @@ const zh = {
   /** `{{pet.reply}}`: the language to talk to the person in, named by the app. */
   reply: (user: string, language: string) => `对${user}说的话,气泡、提问和选项,都用${language}。`,
 
-  /** `{{pet.mcp}}`: the MCP services the bot can use, and which of them it may change. Empty with none. */
-  // The value starts with the blank line that sets the section off, as `chatPage` starts with a space: with no
-  // service the template keeps the blank line it had, instead of gaining an empty one.
-  // The protocol note is English in both tables: it is read only by the bot.
-  mcp: (user: string, services: readonly McpServiceLine[]) => (!services.length ? '' : '\n\n## MCP 服务\n\n'
-    + '这些工具由独立的 MCP 服务提供,和你自己的工具一样直接调用。工具名是 `mcp_<服务 id>_<工具名>`,服务 id 里的横线等写成下划线。服务没运行时它的工具不在工具表里,回执会说明原因。\n\n'
-    + `\`mcp_register\` 自己写一个服务装上,\`mcp_unregister\` 删掉它,两者只对「桌宠注册」的服务有效;「使用者安装」的只能调用,要删得由${user}在面板里操作。重新注册同一 id 就会替换并重启,不需要先 \`mcp_unregister\`。\`mcp_list\` 列出服务与状态,\`mcp_call\` 按服务 id 和工具名调用。注册或删除之后,工具表在下一轮更新。\n\n`
-    + MCP_PROTOCOL_NOTE + '\n\n'
-    + '| 服务 | 谁装的 | 状态 | 工具 |\n|---|---|---|---|\n' + mcpRows(services, '桌宠注册', '使用者安装')),
+  /** `{{pet.mcp}}`: the static MCP section; the live service list is `mcp_list`'s receipt, never this prefix. */
+  mcp: () => MCP_ENV_SECTION,
 
   ...MCP_RECEIPTS,
 };
@@ -432,11 +433,7 @@ const en: typeof zh = {
   cuaSettingsOpened: (user) => `The settings window is open at Computer use, showing what it risks; once ${user} clicks to turn it on, the computer-use tools are yours from the next message.`,
   reply: (user, language) => ` Talk to ${user} in ${language}: bubbles, questions and options alike.`,
 
-  mcp: (user, services) => (!services.length ? '' : '\n\n## MCP services\n\n'
-    + 'These tools come from separate MCP services and are called like your own. A tool is named `mcp_<service id>_<tool>`, with hyphens and other characters in the service id written as underscores. A service that is not running contributes no tools, and the receipt of a call says why.\n\n'
-    + `\`mcp_register\` writes and installs a service of your own, \`mcp_unregister\` removes it; both work only on services you registered. One ${user} installed can be called but not removed by you: ${user} removes it in the panel. Registering the same id again replaces and restarts it, so \`mcp_unregister\` first is not needed. \`mcp_list\` lists the services and their state, \`mcp_call\` calls a tool by service id and tool name. After a register or a removal the tool list is updated from the next turn.\n\n`
-    + MCP_PROTOCOL_NOTE + '\n\n'
-    + '| service | who installed it | state | tools |\n|---|---|---|---|\n' + mcpRows(services, 'registered by you', `installed by ${user}`)),
+  mcp: () => MCP_ENV_SECTION,
 
   ...MCP_RECEIPTS,
 };

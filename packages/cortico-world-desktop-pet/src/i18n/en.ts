@@ -254,7 +254,7 @@ const en: PetText = {
       'pet.chat': 'A note on the chat page when the app has one; empty otherwise',
       'pet.reply': 'A line telling the bot which language to talk in when the app language is neither Simplified Chinese nor English; empty otherwise',
       'pet.cua': 'The computer use part: screenshot coordinates, when the person is asked first, and staying out of their way; empty while computer use is off',
-      'pet.mcp': 'The MCP services and their tools, and which of them the bot may add or remove itself; empty with no service',
+      'pet.mcp': 'How MCP services are inventoried and called (via mcp_list and mcp_call; the live list is not enumerated here)',
     },
     noGuide: 'This app has no introduction',
     unknownMethod: (name: string) => `Unknown method ${name}`,
