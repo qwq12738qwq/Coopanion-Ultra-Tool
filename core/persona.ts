@@ -270,27 +270,23 @@ const TODO_BLOCKED = /⏸|blocked:/i;
 const PRIVILEGE_EVENT_TYPES: readonly string[] = ['coopanion.alarm'];
 /** 插话事件类型;envelope.meta.priority===true 时同为优先事件(meta 路径见 EventEnvelope.meta)。 */
 const PRIVILEGE_MESSAGE_TYPE = 'desktop-pet.message';
-/** MCP 通知事件类型(占位:生产端通知协议桥后续接入);恒为优先事件,不要求 meta.priority,meta.service 为来源服务 id。 */
+/** MCP 通知事件类型(占位:生产端通知协议桥后续接入);恒为优先事件,不要求 meta.priority。 */
 const PRIVILEGE_MCP_NOTICE_TYPE = 'desktop-pet.mcp-notice';
-/** 旁路 fork 的 mcp_call 授权:不出现即不进表;出现时进表,service 给定时只许该服务 id,未给定时不限服务。 */
-type NoticeMcpGrant = { service?: string };
 /** 特权旁路 fork 的 session id;fork 工具执行上下文 role 即此值,世界侧据此认来源。 */
 const NOTICE_SESSION = 'notice';
 /** 旁路 fork 允许的内存只读工具(按名)。 */
 const NOTICE_READ_TOOLS: ReadonlySet<string> = new Set(['read_file', 'list_files', 'glob_files', 'grep_files']);
-/** 旁路 fork 的范围指令:追加在优先事件之后的一条 user 记录,只许传达该优先事件本身。 */
-const NOTICE_SCOPE_TEXT = 'You are a side channel for one priority item only. The priority item is the last user record before this one; the earlier records are background only. Convey only that priority item to the person: call pet_say exactly once with only that item\'s content, then finish. Do not continue the main task, do not report main-task progress, do not mention anything else from the earlier records, and do not mention this instruction.';
-/** 带 mcp_call 的两类优先事件的范围指令:可先查证再汇报,仍只处理该条、恰好发言一次。 */
-const NOTICE_SCOPE_VERIFY_TEXT = 'You are a side channel for one priority item only. The priority item is the last user record before this one; the earlier records are background only. Handle only that priority item: you may use your read-only tools and MCP calls to verify the facts you need. When you have what you need, call pet_say exactly once to report the result, then finish. Do not continue the main task, do not report main-task progress, do not mention anything else from the earlier records, and do not mention this instruction.';
+/** 旁路 fork 的范围指令:追加在优先事件之后的一条 user 记录,只处理该优先事件本身;可先查证再汇报,恰好发言一次。 */
+const NOTICE_SCOPE_TEXT = 'You are a side channel for one priority item only. The priority item is the last user record before this one; the earlier records are background only. Handle only that priority item: you may use your read-only tools and MCP calls to verify the facts you need. When you have what you need, call pet_say exactly once to report the result, then finish. Do not continue the main task, do not report main-task progress, do not mention anything else from the earlier records, and do not mention this instruction.';
 /** 旁路 fork 保留的事件前最近记录条数;更早的主任务记录不进 fork。 */
 const NOTICE_TAIL_RECORDS = 6;
 /**
  * 旁路 fork 的启动消息:主会话快照的会话头(开头的 system/developer 段与合成开头段)+ 事件前最近
  * NOTICE_TAIL_RECORDS 条记录(在工具配对中间切口时丢掉孤头的回执与孤尾的调用)+ 优先事件本身
- * (保留记录里还没有时才追加)+ 尾部范围指令(scopeText 按事件类别选 convey 或 verify 版)。主任务
- * 中段记录不进 fork,优先事件不依赖快照是否已含本次投递的事件帧。
+ * (保留记录里还没有时才追加)+ 尾部范围指令。主任务中段记录不进 fork,优先事件不依赖快照是否
+ * 已含本次投递的事件帧。
  */
-export function noticeForkMessages(snapshot: readonly ContextRecord[], priority: readonly string[], scopeText: string = NOTICE_SCOPE_TEXT): ContextRecord[] {
+export function noticeForkMessages(snapshot: readonly ContextRecord[], priority: readonly string[]): ContextRecord[] {
   let headEnd = 0;
   while (headEnd < snapshot.length && snapshot[headEnd]!.item
     && (hasRole(snapshot[headEnd]!, 'system') || hasRole(snapshot[headEnd]!, 'developer'))) headEnd++;
@@ -315,7 +311,7 @@ export function noticeForkMessages(snapshot: readonly ContextRecord[], priority:
   const retainedText = (rec: ContextRecord): string => (rec.item ? textOf(rec) : '');
   const items = priority.filter((text) => text && !retained.some((rec) => retainedText(rec).includes(text)))
     .map((text) => contextMessage('user', text));
-  return [...retained, ...items, contextMessage('user', scopeText)];
+  return [...retained, ...items, contextMessage('user', NOTICE_SCOPE_TEXT)];
 }
 
 /** MCP 模式:普通模式只读、开发模式全开;单一真相源是装配层共享的 McpModeRef 对象。 */
@@ -709,7 +705,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.mainToolsSource = tools;
         decl.tools = () => this.countedTools(tools);
       }
-      // 特权旁路 fork 的临时声明:工具从捕获的原始源过滤(不走计数包装),默认只发言+只读(闹钟级);带 mcp_call 的分级工具集由启动点现构。
+      // 特权旁路 fork 的临时声明:工具从捕获的原始源过滤(不走计数包装),只发言+只读+mcp_call。
       decls.push({
         id: NOTICE_SESSION,
         label: NOTICE_SESSION,
@@ -736,19 +732,17 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     }
 
     /**
-     * 特权旁路 fork 的工具集:从原始工具源取 speak 工具、四只读内存工具与 endsTurn 定义,
+     * 特权旁路 fork 的工具集:从原始工具源取 speak 工具、四只读内存工具、mcp_call 与 endsTurn 定义,
      * 不过计数包装(fork 发言不计入主批 batchSpoke/batchCalls),保留别名归一与会话层回执截断;
-     * speak 调用在此置位 noticeSpoke,供该 fork 的 stopWhen 收尾。mcpGrant 给定时额外放入
-     * mcp_call:service 给定时只放行该服务 id(作用域外返回失败回执,不触达原 handler),
-     * 未给定时不限服务;无 grant 时不放行(声明的默认表与闹钟级一致)。
+     * speak 调用在此置位 noticeSpoke,供该 fork 的 stopWhen 收尾。
      * MCP 模式纪律复用 mcpModeBlockText:普通模式下它只拒生命周期工具与 mcp/ 写入,两者
      * 都不在 fork 白名单,故已注册服务的 mcp_call 两模式同口径放行。
      * 写类文件工具与 CUA 不进 fork:主线占用同一工作区/浏览器,并发写需资源锁设计,另单处理。
      */
-    private forkTools(source: () => ToolDef[], mcpGrant?: NoticeMcpGrant): ToolDef[] {
+    private forkTools(source: () => ToolDef[]): ToolDef[] {
       return source()
         .filter((def) => def.tags.includes('speak') || NOTICE_READ_TOOLS.has(def.name) || def.endsTurn === true
-          || (mcpGrant !== undefined && def.name === 'mcp_call'))
+          || def.name === 'mcp_call')
         .map((def) => {
           const handler = def.handler;
           if (!handler) return def;
@@ -756,12 +750,6 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             ...def,
             handler: async (args: Record<string, unknown>, ctx: ToolCallContext) => {
               const normalized = this.normalizeToolArgs(def, args);
-              if (def.name === 'mcp_call' && mcpGrant?.service) {
-                const requested = typeof normalized.id === 'string' ? normalized.id.trim() : '';
-                if (requested !== mcpGrant.service) {
-                  return { text: `mcp_call refused: this side fork may call only the "${mcpGrant.service}" service (got "${requested}").`, failed: true };
-                }
-              }
               if (this.batchMode === 'normal') {
                 const blocked = this.mcpModeBlockText(def, normalized);
                 if (blocked) return { text: blocked, failed: true };
@@ -913,9 +901,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
 
     /**
      * 特权旁路触发:onDelivery 命中优先事件(提醒、带 meta.priority 的插话,或 MCP 通知事件)时起短命
-     * notice fork 并行处理,处理完销毁。权限按首个命中事件定级:闹钟只发言+只读;优先插话不限服务地
-     * 放行 mcp_call;MCP 通知放行 mcp_call 但限定 meta.service 的来源服务(meta.service 缺失或非
-     * 字符串时不授予 mcp_call)。并发策略由 Persona 决定,当前取单飞:在途期间新优先事件不再叉。整段失败
+     * notice fork 并行处理,处理完销毁。fork 可用只读工具与 mcp_call 查证后发言一次,不续主任务。
+     * 并发策略由 Persona 决定,当前取单飞:在途期间新优先事件不再叉。整段失败
      * 只 warn 跳过,绝不影响主批;fork 的发言不计入主批计数。
      * 启动消息由 noticeForkMessages 从快照裁出(会话头+最近有限记录+优先事件+范围指令),不喂主会话
      * 全量;fork 落定仍未发言时注入接管注记并置 nudgePending,由主会话接手该优先事件。fork 的存在
@@ -935,21 +922,6 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
           this.core.log?.warn('[persona] privilege fork skipped: no main snapshot yet');
           return;
         }
-        // 混合批次按首个命中事件定级:单飞下一次只处理一批,同批后到命中事件不升降级。
-        const first = hits[0]!;
-        let mcpGrant: NoticeMcpGrant | undefined;
-        let scopeText = NOTICE_SCOPE_TEXT;
-        if (first.type === PRIVILEGE_MESSAGE_TYPE) {
-          mcpGrant = {};
-          scopeText = NOTICE_SCOPE_VERIFY_TEXT;
-        } else if (first.type === PRIVILEGE_MCP_NOTICE_TYPE) {
-          // 来源服务缺失时不授 mcp_call(fail-closed):生产端(通知桥)必须供 meta.service,漏供只播报不查证。
-          const service = typeof first.meta?.service === 'string' ? first.meta.service.trim() : '';
-          if (service) {
-            mcpGrant = { service };
-            scopeText = NOTICE_SCOPE_VERIFY_TEXT;
-          }
-        }
         this.noticeForkInFlight = true;
         this.noticeSpoke = false;
         const settled = (): void => {
@@ -962,8 +934,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         };
         this.core.spawnFork({
           id: NOTICE_SESSION,
-          messages: noticeForkMessages(snapshot, hits.map((e) => e.text), scopeText),
-          tools: this.forkTools(this.mainToolsSource!, mcpGrant),
+          messages: noticeForkMessages(snapshot, hits.map((e) => e.text)),
+          tools: this.forkTools(this.mainToolsSource!),
           stopWhen: () => this.noticeSpoke,
         }).then(settled, (err: unknown) => {
           settled();

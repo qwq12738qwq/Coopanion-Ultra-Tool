@@ -1047,7 +1047,7 @@ describe('特权旁路 fork', () => {
     };
   }
 
-  it('notice 声明:临时 session、短轮限、无输出旁路,工具只含 speak/只读/end_turn', () => {
+  it('notice 声明:临时 session、短轮限、无输出旁路,工具只含 speak/只读/mcp_call/end_turn', () => {
     const f = forkPersona();
     const decl = f.p.declareSessions().find((d) => d.id === 'notice')!;
     expect(decl).toBeTruthy();
@@ -1056,8 +1056,8 @@ describe('特权旁路 fork', () => {
     expect(decl.rounds()).toMatchObject({ soft: 1, hard: 3 });
     expect(decl.outputTap).toBeUndefined();
     const names = decl.tools().map((t) => t.name);
-    for (const name of ['fake_say', 'read_file', 'list_files', 'glob_files', 'grep_files', 'end_turn']) expect(names).toContain(name);
-    for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read', 'mcp_call', 'mcp_list', 'mcp_register', 'mcp_unregister']) expect(names).not.toContain(name);
+    for (const name of ['fake_say', 'read_file', 'list_files', 'glob_files', 'grep_files', 'mcp_call', 'end_turn']) expect(names).toContain(name);
+    for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read', 'mcp_list', 'mcp_register', 'mcp_unregister']) expect(names).not.toContain(name);
   });
 
   it('提醒事件 → notice fork 消息只含会话头、最近有限记录、优先事件与尾部范围指令', () => {
@@ -1109,11 +1109,13 @@ describe('特权旁路 fork', () => {
     expect(last.item.content?.[0]?.text).toContain('side channel');
     expect(last.item.content?.[0]?.text).toContain('exactly once');
     expect(last.item.content?.[0]?.text).toContain('Do not continue the main task');
-    // 闹钟沿用 convey 版范围指令,且 fork 不含 mcp_call(文本完整、无需查证)。
-    expect(last.item.content?.[0]?.text).toContain('Convey only');
+    // 闹钟 fork 同样含 mcp_call,范围指令为统一的查证版。
+    expect(last.item.content?.[0]?.text).toContain('read-only tools and MCP calls');
+    expect(last.item.content?.[0]?.text).toContain('verify the facts you need');
+    expect(last.item.content?.[0]?.text).toContain('pet_say exactly once to report the result');
     const names = f.forks[0]!.tools.map((t) => t.name);
     expect(names).toContain('fake_say');
-    expect(names).not.toContain('mcp_call');
+    expect(names).toContain('mcp_call');
     expect(names).not.toContain('write_file');
     expect(f.injected.some((t) => t.includes('side fork'))).toBe(true);
   });
@@ -1155,7 +1157,6 @@ describe('特权旁路 fork', () => {
     expect(f.forkText()).toContain('verify the facts you need');
     expect(f.forkText()).toContain('pet_say exactly once to report the result');
     expect(f.forkText()).toContain('Do not continue the main task');
-    expect(f.forkText()).not.toContain('Convey only');
     const call = opts.tools.find((t) => t.name === 'mcp_call')!;
     expect(opts.stopWhen?.()).toBe(false);
     await call.handler({ id: 'any-service', tool: 'now', args: {} }, { role: 'notice' } as never);
@@ -1168,7 +1169,7 @@ describe('特权旁路 fork', () => {
     expect(opts.stopWhen?.()).toBe(true);
   });
 
-  it('mcp-notice fork 只放行 meta.service 的服务:作用域外被拒且原 handler 零调用(计数即行为),作用域内放行', async () => {
+  it('mcp-notice fork 的 mcp_call 任意服务 id 都放行(调用计数即行为),不按来源服务收窄', async () => {
     const f = forkPersona();
     f.goBusy();
     f.deliver([{ type: 'desktop-pet.mcp-notice', origin: 'external', ts: '2026-12-13T10:02:00+08:00', text: '[mcp] weather changed', meta: { service: 'weather' } }]);
@@ -1176,24 +1177,23 @@ describe('特权旁路 fork', () => {
     const opts = f.forks[0]!;
     expect(opts.tools.map((t) => t.name)).toContain('mcp_call');
     expect(f.forkText()).toContain('verify the facts you need');
-    expect(f.forkText()).not.toContain('Convey only');
     const call = opts.tools.find((t) => t.name === 'mcp_call')!;
-    const blocked = await call.handler({ id: 'other-service', tool: 'now', args: {} }, { role: 'notice' } as never) as { text: string; failed?: boolean };
-    expect(blocked.failed).toBe(true);
-    expect(blocked.text).toContain('weather');
-    expect(f.mcpCalled).toEqual([]);
+    await call.handler({ id: 'other-service', tool: 'now', args: {} }, { role: 'notice' } as never);
     await call.handler({ id: 'weather', tool: 'now', args: {} }, { role: 'notice' } as never);
-    expect(f.mcpCalled).toEqual(['weather']);
+    expect(f.mcpCalled).toEqual(['other-service', 'weather']);
     expect(opts.stopWhen?.()).toBe(false);
   });
 
-  it('mcp-notice 无 meta.service 时不授 mcp_call(fail-closed)', async () => {
+  it('mcp-notice 无 meta.service 时 fork 仍含 mcp_call 且任意服务放行', async () => {
     const f = forkPersona();
     f.goBusy();
     f.deliver([{ type: 'desktop-pet.mcp-notice', origin: 'external', ts: '2026-12-13T10:03:00+08:00', text: '[mcp] something changed' }]);
     expect(f.forks).toHaveLength(1);
-    expect(f.forks[0]!.tools.map((t) => t.name)).not.toContain('mcp_call');
-    expect(f.forkText()).toContain('Convey only');
+    expect(f.forks[0]!.tools.map((t) => t.name)).toContain('mcp_call');
+    expect(f.forkText()).toContain('verify the facts you need');
+    const call = f.forks[0]!.tools.find((t) => t.name === 'mcp_call')!;
+    await call.handler({ id: 'whatever-service', tool: 'now', args: {} }, { role: 'notice' } as never);
+    expect(f.mcpCalled).toEqual(['whatever-service']);
   });
 
   it('普通模式与开发模式下优先插话 fork 的 mcp_call 都放行(生命周期口径两模式一致)', async () => {
@@ -1210,22 +1210,6 @@ describe('特权旁路 fork', () => {
       await call.handler({ id: 'svc', tool: 'now', args: {} }, { role: 'notice' } as never);
       expect(f.mcpCalled).toEqual(['svc']);
     }
-  });
-
-  it('混合批次以首个命中事件定级:先闹钟则无 mcp_call,先优先插话则含 mcp_call', () => {
-    const priority = { type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:05:00+08:00', meta: { priority: true }, text: 'urgent' };
-    const alarmFirst = forkPersona();
-    alarmFirst.goBusy();
-    alarmFirst.deliver([alarmFirst.alarmEvent, priority]);
-    expect(alarmFirst.forks).toHaveLength(1);
-    expect(alarmFirst.forks[0]!.tools.map((t) => t.name)).not.toContain('mcp_call');
-    expect(alarmFirst.forkText()).toContain('Convey only');
-    const priorityFirst = forkPersona();
-    priorityFirst.goBusy();
-    priorityFirst.deliver([priority, priorityFirst.alarmEvent]);
-    expect(priorityFirst.forks).toHaveLength(1);
-    expect(priorityFirst.forks[0]!.tools.map((t) => t.name)).toContain('mcp_call');
-    expect(priorityFirst.forkText()).toContain('verify the facts you need');
   });
 
   it('fork 在途时优先事件不重复叉,结束后可再叉', async () => {
