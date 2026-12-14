@@ -201,6 +201,22 @@ describe('with a pet page', () => {
     expect(seconds(third, /前面还有约 (\d+) 秒/) || 0).toBeLessThanOrEqual(seconds(second, /这段约 (\d+) 秒/));
   });
 
+  it('a priority typed line wakes a thinking satellite carrying the sender words, cut to the frame cap', async () => {
+    const { world, host } = await mounted();
+    const page = await FakePage.open(origin(world));
+    cleanup.push(() => page.close());
+    page.send({ t: 'text', text: '问'.repeat(200), priority: true });
+    const frame = await page.next((m) => m.t === 'satellite');
+    expect(frame).toMatchObject({ t: 'satellite', phase: 'thinking' });
+    expect(frame.text).toBe('问'.repeat(120));
+    await expect.poll(() => host.events.length).toBe(1);
+    expect(host.events[0]!.meta).toMatchObject({ priority: true });
+    // without priority no satellite frame is sent
+    page.send({ t: 'text', text: 'plain line' });
+    await expect.poll(() => host.events.length).toBe(2);
+    expect(page.messages.filter((m) => m.t === 'satellite')).toEqual([]);
+  });
+
   it('pet_say counts a fixed speech hold into its own seconds and into the queue the next line waits behind', async () => {
     const { world } = await mounted((c) => { c.window.sayBubbleHoldSec = BUBBLE_HOLD_MAX; });
     const page = await FakePage.open(origin(world));

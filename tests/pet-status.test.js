@@ -229,7 +229,7 @@ describe('a reminder satellite beside the main bubble', () => {
     return { left, tail, bw: el.offsetWidth, tailPct: tail / el.offsetWidth };
   };
 
-  it('puts a left satellite tail a quarter in from its head-side corner, while the main bubble tail sits over the head anchor', () => {
+  it('puts a left satellite tail at the bottom-edge point closest to the head anchor, while the main bubble tail sits over the head anchor', () => {
     const p = page();
     sized(p);
     // the main bubble as place() left it for the anchor at x=500: 376..676, tail over the anchor itself
@@ -247,13 +247,18 @@ describe('a reminder satellite beside the main bubble', () => {
     // left of the main bubble (376 - 220 - gap), head anchor far past its right edge at 500
     expect(g.left).toBe(146);
     expect(500 - g.left).toBeGreaterThan(g.bw);
-    // tail stops a quarter in from the right (head-side) edge — 75%, not the 29px corner limit (86.8%)
-    expect(g.tail).toBe(165);
-    expect(g.tailPct).toBeCloseTo(.75);
-    expect(g.bw - g.tail).toBeGreaterThanOrEqual(55);
+    // the anchor (500) is past the satellite's right edge (366): the closest bottom-edge point is the
+    // 29px corner limit, 163px from the anchor — the geometry allows nothing nearer without overlap
+    expect(g.tail).toBe(191);
+    expect(g.tailPct).toBeCloseTo(191 / 220);
+    expect(g.bw - g.tail).toBe(29);
+    expect(500 - (g.left + g.tail)).toBe(163);
+    // bottom-anchored like the main bubble: bottom tracks the main rect's bottom (400), top stays auto
+    expect(parseFloat(sat.style.bottom)).toBe(p.win.innerHeight - 400);
+    expect(sat.style.top).toBe('auto');
   });
 
-  it('puts a right satellite tail a quarter in from its left corner when the pet stands near the left edge', () => {
+  it('puts a right satellite tail at the bottom-edge point closest to the head anchor when the pet stands near the left edge', () => {
     const p = page();
     sized(p);
     p.win.deps.body.layout.bubble.x = 160;
@@ -265,8 +270,60 @@ describe('a reminder satellite beside the main bubble', () => {
     // the virtual main rect is centred on the anchor (86..306 with the remembered width 220), satellite right of it
     expect(g.left).toBe(306);
     expect(160 - g.left).toBeLessThan(0);
-    expect(g.tail).toBe(55);
-    expect(g.tailPct).toBeCloseTo(.25);
+    // anchor left of the satellite: closest point is the 29px limit from its left edge, 175px away
+    expect(g.tail).toBe(29);
+    expect(g.tailPct).toBeCloseTo(29 / 220);
+    expect((g.left + g.tail) - 160).toBe(175);
+  });
+
+  it('shows the priority sender words in a thinking satellite, and the thinking label without them', () => {
+    const p = page();
+    sized(p);
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: '刚发的话在这里' });
+    const withText = p.doc.querySelector('#satellites > *');
+    expect(withText.querySelector('.status-text').textContent).toContain('刚发的话在这里');
+    p.onOrder({ t: 'satellite', phase: 'thinking' });
+    const sats = p.doc.querySelectorAll('#satellites > *');
+    expect(sats).toHaveLength(2);
+    expect(sats[1].querySelector('.status-text').textContent).toBe('思考中');
+  });
+
+  it('grows a satellite upward from its slot bottom as its content gets taller', () => {
+    const p = page();
+    sized(p);
+    p.bubble.getBoundingClientRect = () => ({ left: 376, right: 676, top: 320, bottom: 400 });
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: 'main line' }] });
+    for (let i = 0; i < 4; i++) p.step(.1);
+    p.onOrder({ t: 'satellite', phase: 'thinking' });
+    p.step(.1);
+    const sat = p.doc.querySelector('#satellites > *');
+    const bottom = parseFloat(sat.style.bottom);
+    expect(bottom).toBe(p.win.innerHeight - 400);
+    Object.defineProperty(sat, 'offsetHeight', { configurable: true, get() { return 150; } });
+    p.step(.1);
+    // same bottom, taller content: the top edge moved up by the growth, as the main bubble's does
+    expect(parseFloat(sat.style.bottom)).toBe(bottom);
+    expect(sat.style.top).toBe('auto');
+    expect(400 - 150).toBeLessThan(400 - 70);
+  });
+
+  it('closes only the clicked satellite by the shared skip path, without reaching the stage', () => {
+    const p = page();
+    sized(p);
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'one' });
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'two' });
+    const sats = [...p.doc.querySelectorAll('#satellites > *')];
+    expect(sats).toHaveLength(2);
+    const stageHits = [];
+    p.doc.querySelector('#stage').addEventListener('click', () => stageHits.push(1));
+    sats[0].dispatchEvent(new p.win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(sats[0].classList.contains('fading')).toBe(true);
+    expect(sats[1].classList.contains('fading')).toBe(false);
+    expect(p.bubble.classList.contains('fading')).toBe(false);
+    expect(stageHits).toEqual([]);
+    for (let i = 0; i < 20 && p.doc.querySelectorAll('#satellites > *').length > 1; i++) p.step(.5);
+    expect(p.doc.querySelectorAll('#satellites > *')).toHaveLength(1);
+    expect(p.doc.querySelector('#satellites > *').querySelector('.status-text').textContent).toContain('two');
   });
 });
 

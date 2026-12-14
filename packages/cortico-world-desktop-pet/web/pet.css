@@ -249,6 +249,11 @@ body.desk .floor{display:none}
 .bubble.say.fading{opacity:0; pointer-events:none}
 /* 提醒卫星:主气泡斜下方的独立小气泡,与主气泡同为 .bubble 实例(状态气泡或 say 气泡),无专属外形,尾巴与主气泡一致 */
 .satellites{position:fixed; inset:0; z-index:3; pointer-events:none}
+/* 容器不挡本体与控件,卫星元素单独吃点击(可点关闭,同主气泡 say 的悬停点亮);淡出中的卫星放行点击 */
+.satellites>*{pointer-events:auto; cursor:pointer}
+.satellites>*:hover{border-color:var(--skin-eye)}
+.satellites>*:hover::before{background:var(--skin-eye)}
+.satellites>*.fading{pointer-events:none}
 .bubble.ask{min-width:min(calc(236px * var(--bubble-size, 1)), calc(100vw - 20px))}
 .bubble.pop{animation:bubble-in var(--motion-slow) var(--motion-pop)}
 @keyframes bubble-in{from{transform:scale(.5); opacity:0}}

@@ -563,3 +563,62 @@ describe('MCP 主动通知（pet/notify → pushDeferred）', () => {
     expect(text).toContain('notice 7');
   });
 });
+
+describe('mcp_unregister 二次确认', () => {
+  /** A pet service on disk: manifest plus a data file in its directory, running the fixture server. */
+  function petServiceDir(): string {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'fixture'), { recursive: true });
+    writeFileSync(join(dir, 'fixture', 'manifest.json'), JSON.stringify({
+      id: 'fixture', owner: 'pet', name: 'Fixture',
+      transport: { kind: 'stdio', command: process.execPath, args: [SERVER] },
+      enabled: true, installedAt: new Date().toISOString(),
+    }));
+    writeFileSync(join(dir, 'fixture', 'data.txt'), 'runtime data');
+    return dir;
+  }
+
+  const unregisterOf = (world: DesktopPetWorld) => world.tools().find((t) => t.name === 'mcp_unregister')!;
+  const callUnregister = (world: DesktopPetWorld, args: Record<string, unknown>) =>
+    unregisterOf(world).handler!(args, { role: 'main', log: new FakeHost().log }) as Promise<{ text: string; failed?: boolean }>;
+
+  it('without confirm it only warns: the service, its tools and its files all stay', async () => {
+    const mcpDir = petServiceDir();
+    const world = makeWorld({ mcpDir });
+    await world.start(new FakeHost());
+    expect(toolNames(world)).toContain('mcp_fixture_echo');
+    const decl = unregisterOf(world) as unknown as { description: string; parameters: { properties: Record<string, { type: string }> } };
+    expect(decl.parameters.properties.confirm?.type).toBe('boolean');
+    expect(decl.description).toContain('cannot be undone');
+    const out = await callUnregister(world, { id: 'fixture' });
+    expect(out.failed).toBe(true);
+    expect(out.text).toContain('deletes every file in its service directory');
+    expect(out.text).toContain('cannot be undone');
+    expect(out.text).toContain('register again with the same id');
+    expect(out.text).toContain('confirm: true');
+    expect(existsSync(join(mcpDir, 'fixture', 'data.txt'))).toBe(true);
+    expect(toolNames(world)).toContain('mcp_fixture_echo');
+  });
+
+  it('with confirm: true the service stops and its whole directory is deleted', async () => {
+    const mcpDir = petServiceDir();
+    const world = makeWorld({ mcpDir });
+    await world.start(new FakeHost());
+    expect(toolNames(world)).toContain('mcp_fixture_echo');
+    const out = await callUnregister(world, { id: 'fixture', confirm: true });
+    expect(out.failed).toBeUndefined();
+    expect(existsSync(join(mcpDir, 'fixture'))).toBe(false);
+    expect(toolNames(world)).not.toContain('mcp_fixture_echo');
+  });
+
+  it('in normal mode even confirm: true is refused before anything is deleted', async () => {
+    const mcpDir = petServiceDir();
+    const world = makeWorld({ mcpDir, mcpModeRef: { mode: 'normal' } });
+    await world.start(new FakeHost());
+    const out = await callUnregister(world, { id: 'fixture', confirm: true });
+    expect(out.failed).toBe(true);
+    expect(out.text).toContain('normal');
+    expect(existsSync(join(mcpDir, 'fixture', 'data.txt'))).toBe(true);
+    expect(toolNames(world)).toContain('mcp_fixture_echo');
+  });
+});

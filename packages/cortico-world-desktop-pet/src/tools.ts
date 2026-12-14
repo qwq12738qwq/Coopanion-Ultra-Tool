@@ -144,11 +144,12 @@ export const petToolDecls = (language: Language = 'zh'): Array<Omit<ToolDef, 'ha
   {
     name: 'mcp_unregister',
     tags: ['act'],
-    description: 'Remove an MCP service you registered, its directory and its tools. The tools are gone from the next turn. A service the person installed is refused: they remove it in the panel, and you can keep calling its tools meanwhile.',
+    description: 'Remove an MCP service you registered, its directory and its tools. The tools are gone from the next turn. Deleting removes every file in the service directory (code and data) and cannot be undone: call with confirm: true to delete for good, and replace a service by registering again under the same id instead of unregistering first when only the code changes. A service the person installed is refused: they remove it in the panel, and you can keep calling its tools meanwhile.',
     parameters: {
       type: 'object',
       properties: {
         id: { type: 'string', description: 'Service id.' },
+        confirm: { type: 'boolean', description: 'Set true to delete the service directory for good; without it nothing is deleted and the receipt only warns.' },
       },
       required: ['id'],
     },

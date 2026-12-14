@@ -777,14 +777,27 @@ function heldByCursor(it) {
   return it.cursorHolding;
 }
 
-/** A click on a line's bubble, away from its links, ends the whole line as the person's own lines close: its voice stops and its later beats are dropped. */
-bubble.addEventListener('click', (e) => {
-  if (item?.kind !== 'say' || item.skippedAt !== undefined || bubble.hidden || e.target.closest('a')) return;
-  item.skippedAt = T;
-  send({ t: 'skipped', id: item.id });
+/**
+ * A click ends a showing line early, on the main bubble and on a satellite alike: mark it
+ * skipped, stop the voice (one shared `speech`, so whoever is sounding stops), and fade its
+ * bubble; the line's later beats are dropped by its own stepper. `id`, when the bubble carries
+ * one, goes back as `skipped` for the World's sayEnds shift; a satellite's beats carry none and
+ * send nothing. Returns whether it skipped.
+ */
+function skipLine(el, it, id) {
+  if (!it || it.skippedAt !== undefined || el.hidden) return false;
+  it.skippedAt = T;
+  if (id !== undefined) send({ t: 'skipped', id });
   speech.stop();
   sfx.tick();
-  bubble.classList.add('fading');
+  el.classList.add('fading');
+  return true;
+}
+
+/** A click on a line's bubble, away from its links, ends the whole line as the person's own lines close. */
+bubble.addEventListener('click', (e) => {
+  if (item?.kind !== 'say' || e.target.closest('a')) return;
+  skipLine(bubble, item, item.id);
 });
 
 /**
@@ -1835,11 +1848,15 @@ let mainBubbleSize = null;
 
 function onSatellite(m) {
   if (m.phase === 'speech' && Array.isArray(m.beats)) showSatelliteSpeech(m.beats);
-  else if (m.phase === 'thinking') acquireSatellite();
+  else if (m.phase === 'thinking') acquireSatellite(typeof m.text === 'string' ? m.text : '');
 }
 
-/** 新卫星走主气泡 thinking 状态的渲染原样(drawStatus 同一管线);speech 帧按到达顺序绑给最老的那颗,未配对时新建一颗直接说。 */
-function acquireSatellite() {
+/**
+ * 新卫星走主气泡 thinking 状态的渲染原样(drawStatus 同一管线):带 text 时状态行就是用户原话
+ * (statusParts 以 text 为头),不带时仍是思考图标加默认字样;speech 帧按到达顺序绑给最老的那颗,
+ * 未配对时新建一颗直接说。
+ */
+function acquireSatellite(text) {
   while (satellites.filter((s) => !s.dying).length >= SAT_MAX) retireSatellite(satellites.find((s) => !s.dying));
   const el = satellitePool.pop() ?? document.createElement('div');
   el.className = 'bubble satellite';
@@ -1847,13 +1864,26 @@ function acquireSatellite() {
   el.removeAttribute('data-kind'); el.removeAttribute('data-icon'); el.removeAttribute('aria-label');
   satellitesBox.append(el);
   const sat = { el, side: 'right', phase: 'thinking', born: T, beats: [], i: -1, beatDone: false, shown: 0, acc: 0, spoken: null, fired: 0, startAt: 0, holdUntil: 0, fadeAt: -1, dying: false };
-  drawStatus({ kind: 'thinking', text: '' }, true, el);
+  drawStatus({ kind: 'thinking', text: typeof text === 'string' ? text : '' }, true, el);
   el.classList.add('satellite');
   sat.side = pickSatelliteSide(el.offsetWidth);
   satellites.push(sat);
   placeSatellites();
   return sat;
 }
+
+/**
+ * 点卫星即关该卫星:与主气泡同一条 skipLine,随后走自然结束的淡出退役(retireSatellite)。
+ * 容器 pointer-events:none 只放行卫星元素本身(pet.css),点击不落到本体动作上:
+ * #satellites 是 #stage 的兄弟节点,stage 的按压/拖动监听不在祖先链上,这里再停一次冒泡。
+ */
+satellitesBox.addEventListener('click', (e) => {
+  const el = e.target.closest('.bubble');
+  const sat = el && satellites.find((s) => s.el === el);
+  if (!sat || sat.dying || e.target.closest('a')) return;
+  e.stopPropagation();
+  if (skipLine(sat.el, sat)) retireSatellite(sat);
+});
 
 function showSatelliteSpeech(beats) {
   const sat = satellites.find((s) => !s.dying && s.phase === 'thinking') ?? acquireSatellite();
@@ -1957,10 +1987,10 @@ function mainRectOf() {
   return { left, right: left + bw, bottom, top: bottom - (mainBubbleSize?.h ?? 0) };
 }
 
-/** 每帧重排:与主气泡同排并列(顶边对齐),同侧第二颗才向下堆叠(实际高度 + 台阶);无锚可依时藏起。 */
+/** 每帧重排:与主气泡底边锚定同排并列(内容变高向上撑,同主气泡 setBottom),同侧第二颗的槽底下移一台阶;无锚可依时藏起。 */
 function placeSatellites() {
   const r = mainRectOf();
-  const stacked = { left: 0, right: 0 };
+  const slotBottoms = { left: r?.bottom ?? 0, right: r?.bottom ?? 0 };
   for (const sat of satellites) {
     const el = sat.el;
     if (sat.dying) continue;
@@ -1968,19 +1998,14 @@ function placeSatellites() {
     el.style.visibility = '';
     const bw = el.offsetWidth, bh = el.offsetHeight;
     const step = 11 * prefs.bubbleSize + CONTROL_GAP;
-    const baseTop = r.top < r.bottom ? r.top : r.bottom - bh;
-    const top = clamp(baseTop + stacked[sat.side], 8, Math.max(8, innerHeight - bh - 8));
-    stacked[sat.side] += bh + step;
+    const top = setBottom(el, slotBottoms[sat.side], bh);
+    slotBottoms[sat.side] = top + bh + step;
     const left = clamp(sat.side === 'right' ? r.right + CONTROL_GAP : r.left - bw - CONTROL_GAP, 10, Math.max(10, innerWidth - bw - 10));
     el.style.left = f(left) + 'px';
-    el.style.top = f(top) + 'px';
-    el.style.bottom = 'auto';
-    // 卫星坐在主气泡旁而非头部正上方,头部锚点几乎总在卫星横向范围之外,直接套 tailAt 只会把尾巴
-    // 钉在 TAIL_EDGE 的角落极限。卫星的落点改为距底边两侧至少四分之一宽(尾巴仍在直边上),锚点在
-    // 范围内时与主气泡 place() 同式;锚点在范围外时落点停在朝向锚点的一侧四分之一处。
-    const inset = Math.min(bw / 2, Math.max(TAIL_EDGE * prefs.bubbleSize, bw / 4));
+    // 卫星坐在主气泡旁而非头部正上方,头部锚点几乎总在卫星横向范围之外:尾巴尖落底边直边上离锚点
+    // 最近的一点(tailAt 同主气泡 place() 的钳制;锚点在范围内时尖正对锚点),范围外时不再有更近的落点。
     const headRel = (at()?.bubble.x ?? (r.left + r.right) / 2) - left;
-    el.style.setProperty('--tail', f(tailAt(bw, clamp(headRel, inset, bw - inset), prefs.bubbleSize)) + 'px');
+    el.style.setProperty('--tail', f(tailAt(bw, headRel, prefs.bubbleSize)) + 'px');
   }
 }
 

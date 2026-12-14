@@ -110,6 +110,8 @@ const CHAT_TEXT_MAX = 4000;
 /** Text cut to these: the pet's typing box, and a written answer to `pet_ask` from either page. The pages are told each cap and hold back longer text. */
 const BOX_TEXT_MAX = 500;
 const ANSWER_TEXT_MAX = 500;
+/** The priority satellite shows the person's own words cut to this; the cut happens here, before the frame, so the page renders it as sent. */
+const SATELLITE_TEXT_MAX = 120;
 const IMAGES_MAX = 8;
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -1501,8 +1503,8 @@ export class DesktopPetWorld implements World {
         if (!images.ok) { this.log?.warn(`打字框发来的图片没有收下:${images.reason}`); return; }
         if (!text && images.blobs.length === 0) return;
         const priority = msg.priority === true;
-        // 插话优先:先给本页一颗思考卫星(乐观显示),标记随事件 meta 交给 persona 的 onDelivery
-        if (priority) this.server.sendPet({ t: 'satellite', phase: 'thinking' });
+        // 插话优先:先给本页一颗思考卫星(乐观显示,带上用户原话),标记随事件 meta 交给 persona 的 onDelivery
+        if (priority) this.server.sendPet({ t: 'satellite', phase: 'thinking', ...(text ? { text: text.slice(0, SATELLITE_TEXT_MAX) } : {}) });
         void this.push('desktop-pet.message', 'desktop-pet.text', this.t.typed(this.userName, text), 'preempt',
           { meta: { via: 'bubble', text, ...(priority ? { priority: true } : {}) }, ...(images.blobs.length ? { blobs: images.blobs } : {}) });
         return;
@@ -2732,7 +2734,7 @@ export class DesktopPetWorld implements World {
     }
   }
 
-  /** `mcp_unregister`: a pet service only; the person's installs are refused with the reason. */
+  /** `mcp_unregister`: a pet service only; the person's installs are refused with the reason, and without `confirm: true` it only warns. */
   private async mcpUnregister(args: Record<string, unknown>): Promise<ToolOutcome> {
     const t = this.t;
     if (this.opts.mcpModeRef?.mode === 'normal') return { text: 'mcp_unregister is not available in normal MCP mode: MCP services cannot be added or removed here. Switch to dev mode to change services.', failed: true };
@@ -2741,6 +2743,12 @@ export class DesktopPetWorld implements World {
     const state = this.serviceState(id);
     if (!state) return { text: t.mcpNoService('mcp_unregister', id), failed: true };
     if (state.owner !== 'pet') return { text: t.mcpNotYours(id, this.userName), failed: true };
+    if (args.confirm !== true) {
+      return {
+        text: `[mcp_unregister not run] Unregistering ${state.name} (${id}) deletes every file in its service directory — code and data — and cannot be undone. To only update the code, register again with the same id instead of unregistering first. To delete it for good, call mcp_unregister again with confirm: true.`,
+        failed: true,
+      };
+    }
     const result = await this.mcp.unregister(id);
     if (!result.ok) return { text: t.mcpFailed('mcp_unregister', result.reason), failed: true };
     return { text: t.mcpUnregistered(id, state.name) };
