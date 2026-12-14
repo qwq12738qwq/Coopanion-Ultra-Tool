@@ -210,6 +210,8 @@ const REPORT_NUDGE_LIMIT = 2;
 const REPORT_CALLS_TRIGGER = 8;
 /** 账本续跑连击上限(无进展连续批数):连续这么多续跑批无进展即停续,park 到出现进展或人再下指令。 */
 const RESUME_STREAK_LIMIT = 3;
+/** 空账本提醒连击上限:任务批做过活却没动 todo.md 时同一串里最多提醒几次,超过就放行本轮判定。 */
+const TODO_REMINDER_LIMIT = 2;
 /** 账本注入的条目上限。 */
 const LEDGER_INJECT_MAX = 5;
 /** 账本注入的单条字符上限。 */
@@ -242,12 +244,16 @@ function stableArgsText(value: unknown): string {
   return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${stableArgsText(obj[k])}`).join(',')}}`;
 }
 
-/** 写调用指纹:工具名 + 参数稳定序列化的 FNV-1a 32 位哈希。 */
-function writeCallPrint(name: string, args: Record<string, unknown>): string {
-  const text = `${name}\n${stableArgsText(args)}`;
+/** 文本的 FNV-1a 32 位哈希(十六进制):供调用指纹与 todo 指纹,原文本不留存,只判等。 */
+function textPrint(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
-  return `${name}:${(hash >>> 0).toString(16)}`;
+  return (hash >>> 0).toString(16);
+}
+
+/** 调用指纹:工具名 + 参数稳定序列化的哈希;写与读两侧共用同一口径。 */
+function writeCallPrint(name: string, args: Record<string, unknown>): string {
+  return `${name}:${textPrint(`${name}\n${stableArgsText(args)}`)}`;
 }
 
 /** 标题行(至多三个前导空格);1 为井号个数,即标题级数。 */
@@ -382,7 +388,7 @@ export function coopanionPersona(Base: typeof Cormini) {
     private batchOpen = false;
     /** 连续零汇报批次里已追问的次数;汇报过或用户新开一批即清零。 */
     private reportNudges = 0;
-    /** 账本续跑连击次数与上次 todo 指纹(active 条目文本排序集合);出现进展(四路信号任一)、账本清空即清零。 */
+    /** 账本续跑连击次数与上次 todo 指纹(active 条目文本排序集合);出现进展(五路信号任一)、账本清空即清零。 */
     private resumeStreak = 0;
     private resumeFingerprint: string | null = null;
     /** 本批写/act 调用指纹集(累积中);与 ledgerGuardUsed 同两处复位(批开始、批末清零)。 */
@@ -391,6 +397,18 @@ export function coopanionPersona(Base: typeof Cormini) {
     private batchWritePrints = '';
     /** 上一判定批次的写指纹集排序串;仅有写调用的判定批次更新,与本批比对判主信号进展。 */
     private lastWritePrints: string | null = null;
+    /** 本批读调用指纹集(累积中),字段生命周期与 batchWriteSet 同构:批开始清、批末快照后清。 */
+    private batchReadSet = new Set<string>();
+    /** 本批读指纹集排序串:批末快照点自 batchReadSet 而来,清零后供续跑判定与空账本提醒读取;批开始复位空串。 */
+    private batchReadPrints = '';
+    /** 上一判定批次的读指纹集排序串;仅有读调用的判定批次更新,与本批比对判读进展(与 lastWritePrints 同式)。 */
+    private lastReadPrints: string | null = null;
+    /** 本批开始时的 todo.md 内容哈希(文件缺失或读取失败为 null);批末与同法现取的指纹比对判本批是否动过账本。 */
+    private batchTodoPrint: string | null = null;
+    /** 连续空账本提醒次数:提醒触发时递增;某批内 todo 指纹变化、或批末账本非空、或新任务批开启且上一批未触发时清零。 */
+    private todoReminders = 0;
+    /** 上一批是否触发过空账本提醒;每批批末按本批结论覆写,新任务批开启时据此决定是否清零 todoReminders。 */
+    private prevBatchTodoReminded = false;
     /** 上次判定批次观测的 git HEAD 短哈希;首次观测只建基线不给分。 */
     private gitHeadBaseline: string | null = null;
     /** 本批账本守卫是否已拒过一次 end_turn;批的开始清零。 */
@@ -556,7 +574,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       const { active, blocked } = this.todoLedger();
       if (active.length) {
         this.core?.injectInternal(
-          `[system] Open goals in ${TODO_FILE} carried over (not finished yet):\n${this.ledgerList(active)}${blocked.length ? `\nBlocked:\n${this.ledgerList(blocked)}` : ''}\nContinue with the first open goal; do not report the task as finished while any stay open. Mark a goal ⏸ blocked: <what you need from the person> when you cannot continue without the person.`,
+          `[system] Open goals in ${TODO_FILE} carried over (not finished yet):\n${this.ledgerList(active)}${this.ledgerMoreLine(active.length)}${blocked.length ? `\nBlocked:\n${this.ledgerList(blocked)}` : ''}\nContinue with the first open goal; do not report the task as finished while any stay open. Mark a goal ⏸ blocked: <what you need from the person> when you cannot continue without the person.`,
           'handoff',
         );
       }
@@ -626,6 +644,16 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       ];
     }
 
+    /** todo.md 当前内容哈希;文件缺失或读取失败记 null,与账本读取的缺失即空口径一致。 */
+    private todoPrintNow(): string | null {
+      try {
+        const path = join(this.memoryDir, TODO_FILE);
+        return existsSync(path) ? textPrint(readTextFile(path)) : null;
+      } catch {
+        return null;
+      }
+    }
+
     /**
      * 读 todo.md 账本(每次现读):open 条目按是否标记阻塞分 active/blocked;文件不存在即空账本。
      * 账本由模型自维护,判定只认条目行的空框与阻塞记号两个机械记号。
@@ -648,6 +676,16 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       return entries.slice(0, LEDGER_INJECT_MAX)
         .map((entry) => entry.length > LEDGER_ENTRY_CHARS ? `${entry.slice(0, LEDGER_ENTRY_CHARS)}…` : entry)
         .join('\n');
+    }
+
+    /**
+     * active 清单超出注入上限时的披露行(含前导换行,直接拼在清单之后);未超出返回空串。
+     * blocked 清单不披露:阻塞项不进续跑,披露只对 active 成立。
+     */
+    private ledgerMoreLine(activeCount: number): string {
+      return activeCount > LEDGER_INJECT_MAX
+        ? `\n+${activeCount - LEDGER_INJECT_MAX} more open goals in ${TODO_FILE}; they are listed as these are checked off.`
+        : '';
     }
 
     /**
@@ -749,6 +787,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
             else if ((def.tags.includes('write') || def.tags.includes('act')) && !EXPRESSION_ONLY.has(def.name)) {
               this.batchWork++;
               this.batchWriteSet.add(writeCallPrint(def.name, args));
+            } else if (def.tags.includes('read')) {
+              this.batchReadSet.add(writeCallPrint(def.name, args));
             }
             if (!def.endsTurn) this.batchCalls++;
             args = this.normalizeToolArgs(def, args);
@@ -768,7 +808,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
               const { active } = this.todoLedger();
               if (active.length) {
                 this.ledgerGuardUsed = true;
-                return { text: `todo.md still has open goals:\n${this.ledgerList([active[0]!])}\nFinish a goal (check it off with - [x]), or mark it blocked in todo.md (⏸ blocked: <what you need from the person>), then call end_turn again.`, failed: true };
+                return { text: `todo.md still has ${active.length} open goal${active.length === 1 ? '' : 's'}; first:\n${this.ledgerList([active[0]!])}\nFinish a goal (check it off with - [x]), or mark it blocked in todo.md (⏸ blocked: <what you need from the person>), then call end_turn again.`, failed: true };
               }
             }
             return this.sessionReceipt(await handler(args, ctx));
@@ -803,8 +843,13 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.ledgerGuardUsed = false;
         this.batchWriteSet.clear();
         this.batchWritePrints = '';
+        this.batchReadSet.clear();
+        this.batchReadPrints = '';
+        this.batchTodoPrint = this.todoPrintNow();
         this.batchMode = this.modeRef.mode;
         if (task) this.reportNudges = 0;
+        // 空账本提醒连击只在上一批未触发时随新任务批开启清零;上一批刚提醒过则保留计数,让上限能跨连续任务批生效。
+        if (task && !this.prevBatchTodoReminded) this.todoReminders = 0;
       }
       if (task) this.batchTask = true;
       super.onDelivery(ctx);
@@ -903,11 +948,12 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
     /**
      * 账本自动续跑:账本有 active 目标且本批做过非 end_turn 调用时注入续跑通知并返回 true
      * (调用方据此跳过汇报门槛,同批只注入一条)。停续的定义是「连续 N 个续跑批无进展」,
-     * 到 RESUME_STREAK_LIMIT 即停。进展为四路任一成立(任一成立即清零连击):
+     * 到 RESUME_STREAK_LIMIT 即停。进展为五路任一成立(任一成立即清零连击):
      * 本批有写类调用且写指纹集与上一个有写批次不同(主信号;完全相同的重复写不给分)、
+     * 本批有读类调用且读指纹集与上一个有读批次不同(相同参数的重复读不给分,与写侧同式)、
      * todo 指纹变化、git HEAD 变化(辅证;主要作业面 mcp/ 被 gitignore,HEAD 看不见那里的
      * 进展,由主信号兜底;首次观测只建基线不给分)、新用户消息。零调用批不续、不计连击,
-     * 三个指纹存储仅在走到判定的批次更新。
+     * 指纹存储仅在走到判定的批次更新。
      */
     private resumeFromLedger(calls: number, spoke: number, task: boolean, work: number): boolean {
       const { active } = this.todoLedger();
@@ -915,6 +961,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
         this.resumeStreak = 0;
         this.resumeFingerprint = null;
         this.lastWritePrints = null;
+        this.lastReadPrints = null;
         this.gitHeadBaseline = null;
         return false;
       }
@@ -924,15 +971,17 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       const progress = task
         || fingerprint !== this.resumeFingerprint
         || (work > 0 && this.batchWritePrints !== this.lastWritePrints)
+        || (this.batchReadPrints !== '' && this.batchReadPrints !== this.lastReadPrints)
         || (head !== null && this.gitHeadBaseline !== null && head !== this.gitHeadBaseline);
       this.resumeFingerprint = fingerprint;
       if (work > 0) this.lastWritePrints = this.batchWritePrints;
+      if (this.batchReadPrints !== '') this.lastReadPrints = this.batchReadPrints;
       if (head !== null) this.gitHeadBaseline = head;
       this.resumeStreak = progress ? 0 : this.resumeStreak + 1;
       if (this.resumeStreak >= RESUME_STREAK_LIMIT) return false;
       if (spoke === 0) this.nudgePending = true;
       this.core.injectInternal(
-        `[system] ${spoke === 0 ? 'First call pet_say with a one-line report (done / stuck / next). ' : ''}Your open goals in ${TODO_FILE} are not finished; ending this turn is not finishing the task.\nOpen goals:\n${this.ledgerList(active)}\nContinue with the first goal now, and report each finished step with pet_say as you go. Do not end with end_turn while goals stay open: check a goal off (- [x]) when it is done, or mark it ⏸ blocked: <what you need from the person> when you cannot continue without the person.`,
+        `[system] ${spoke === 0 ? 'First call pet_say with a one-line report (done / stuck / next). ' : ''}Your open goals in ${TODO_FILE} are not finished; ending this turn is not finishing the task.\nOpen goals:\n${this.ledgerList(active)}${this.ledgerMoreLine(active.length)}\nContinue with the first goal now, and report each finished step with pet_say as you go. Do not end with end_turn while goals stay open: check a goal off (- [x]) when it is done, or mark it ⏸ blocked: <what you need from the person> when you cannot continue without the person.`,
         'notice',
       );
       return true;
@@ -943,6 +992,8 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
      * 再判账本续跑与汇报门槛(二选一,续跑优先):本批干过活(或收到用户消息)却没说过话,就注入一句提醒唤醒下一批——
      * 循环按“endsTurn 已执行”结束本批, handler 返回失败拦不住,唤醒是下游能做的等效拒绝。
      * 同一串里最多追问 REPORT_NUDGE_LIMIT 次;说过话即清零。
+     * 续跑未接管且账本全空时,任务批做过实质工作却没动 todo.md 则注入空账本提醒并跳过汇报门槛;
+     * 提醒连击见 todoReminders 字段与批开始处的清零点。
      */
     override onBatchEnd(): void {
       // 冷却期内跳过上游压力裁量:笔记刚注入、开局估算必然还高,立刻再判必然又触发交接。
@@ -957,6 +1008,7 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       const spoke = this.batchSpoke;
       const task = this.batchTask;
       const calls = this.batchCalls;
+      const hasReads = this.batchReadSet.size > 0;
       this.batchOpen = false;
       this.batchWork = 0;
       this.batchSpoke = 0;
@@ -965,9 +1017,27 @@ ${super.partnerDoc() || `(${PARTNER_FILE} is empty.)`}`;
       this.ledgerGuardUsed = false;
       this.batchWritePrints = [...this.batchWriteSet].sort().join('\n');
       this.batchWriteSet.clear();
+      this.batchReadPrints = [...this.batchReadSet].sort().join('\n');
+      this.batchReadSet.clear();
       if (spoke > 0) { this.reportNudges = 0; this.nudgePending = false; }
-      if (!this.core) return;
-      if (this.resumeFromLedger(calls, spoke, task, work)) return;
+      // 空账本提醒的账本观测定格在 sweep 之后、续跑判定之前:此刻的 todo 指纹与账本现状为准,
+      // 本批动过 todo 或账本已有任意条目都清零连击,条件不成立的批次不提醒。
+      const todoChanged = this.todoPrintNow() !== this.batchTodoPrint;
+      const ledgerNow = this.todoLedger();
+      if (todoChanged || ledgerNow.active.length || ledgerNow.blocked.length) this.todoReminders = 0;
+      const resumed = !!this.core && this.resumeFromLedger(calls, spoke, task, work);
+      const todoReminded = !resumed && !!this.core && task && (work > 0 || hasReads)
+        && !ledgerNow.active.length && !ledgerNow.blocked.length && !todoChanged
+        && this.todoReminders < TODO_REMINDER_LIMIT;
+      if (todoReminded) {
+        this.todoReminders++;
+        this.core?.injectInternal(
+          `[system] ${spoke === 0 ? 'First call pet_say with a one-line report (done / stuck / next). ' : ''}You worked on the person's request this turn, but ${TODO_FILE} has no record of it. Before continuing, write the remaining steps as checkbox goals in ${TODO_FILE}, check off (- [x]) what is done, and mark anything that needs the person as ⏸ blocked: <what is missing>; then continue and report progress with pet_say.`,
+          'notice',
+        );
+      }
+      this.prevBatchTodoReminded = todoReminded;
+      if (!this.core || resumed || todoReminded) return;
       if (spoke > 0 || this.reportNudges >= REPORT_NUDGE_LIMIT) return;
       if (work === 0 && !task && !this.nudgePending && calls < REPORT_CALLS_TRIGGER) return;
       this.reportNudges++;

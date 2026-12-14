@@ -477,14 +477,15 @@ describe('批末汇报门槛', () => {
     expect(g.reminders()).toHaveLength(0);
   });
 
-  it('只读不触发,收到用户消息且没回答则触发', async () => {
+  it('只读不触发,用户任务批读过活且账本空则触发空账本提醒', async () => {
     const g = gatedPersona();
     writeFileSync(join(g.dir, 'a.md'), 'x');
     await g.batch(async () => { await g.call('read_file', { path: 'a.md' }); });
     expect(g.reminders()).toHaveLength(0);
     await g.batch(async () => { await g.call('read_file', { path: 'a.md' }); }, [{ type: 'desktop-pet.message' }]);
     expect(g.reminders()).toHaveLength(1);
-    expect(g.reminders()[0]).toContain('said nothing back');
+    // 任务批做过读活且账本仍空时,空账本提醒优先于汇报门槛(本轮跳过门槛)。
+    expect(g.reminders()[0]).toContain('has no record of it');
   });
 
   it('纯只读批次调用量到 8 次且没汇报也触发(7 次不触发)', async () => {
@@ -756,7 +757,9 @@ describe('todo.md 任务账本自动续跑', () => {
     };
     const writeTodo = (text: string) => writeFileSync(join(dir, TODO_FILE), text, 'utf8');
     const resumes = () => injected.filter((t) => t.includes('Open goals'));
-    return { dir, p, injected, call, batch, writeTodo, resumes };
+    const blankTodoNotes = () => injected.filter((t) => t.includes('has no record of it'));
+    const taskEvent = [{ type: 'desktop-pet.message' }];
+    return { dir, p, injected, call, batch, writeTodo, resumes, blankTodoNotes, taskEvent };
   }
 
   it('有 open 目标且本批做过调用时注入续跑(含目标文本、本批只注入一条)', async () => {
@@ -839,6 +842,7 @@ describe('todo.md 任务账本自动续跑', () => {
       await g.call('fake_say', { script: 'half done' });
       const refused = await g.call('end_turn') as { text: string; failed?: boolean };
       expect(refused.failed).toBe(true);
+      expect(refused.text).toContain('todo.md still has 1 open goal; first:');
       expect(refused.text).toContain('finish the report');
       expect(refused.text).toContain('blocked');
       expect(await g.call('end_turn')).toBe('[turn ended]');
@@ -859,6 +863,130 @@ describe('todo.md 任务账本自动续跑', () => {
     const note = g.injected.find((t) => t.includes('carried over'));
     expect(note).toContain('finish the report');
     expect(note).toContain('book the venue');
+  });
+
+  it('纯读批读不同目标算进展,续跑连击不 park(5 批续满)', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 finish the report\n');
+    writeFileSync(join(g.dir, 'a.md'), 'a');
+    writeFileSync(join(g.dir, 'b.md'), 'b');
+    for (let k = 0; k < 5; k++) {
+      await g.batch(async () => { await g.call('read_file', { path: k % 2 ? 'b.md' : 'a.md' }); });
+    }
+    expect(g.resumes()).toHaveLength(5);
+  });
+
+  it('end_turn 账本守卫回执带目标总数,只列第一条', async () => {
+    const g = ledgerPersona();
+    g.writeTodo('# Todo\n- [ ] 2026-12-12 first goal alpha\n- [ ] 2026-12-12 second goal beta\n- [ ] 2026-12-12 third goal gamma\n');
+    await g.batch(async () => {
+      await g.call('fake_say', { script: 'half done' });
+      const refused = await g.call('end_turn') as { text: string; failed?: boolean };
+      expect(refused.failed).toBe(true);
+      expect(refused.text).toContain('todo.md still has 3 open goals; first:');
+      expect(refused.text).toContain('first goal alpha');
+      expect(refused.text).not.toContain('second goal beta');
+      expect(refused.text).not.toContain('third goal gamma');
+    });
+  });
+
+  it('续跑注入超 5 条时披露超出数且只列 5 条,5 条以内无披露', async () => {
+    const many = ledgerPersona();
+    many.writeTodo(`# Todo\n${['one', 'two', 'three', 'four', 'five', 'sixth-hidden', 'seventh-hidden']
+      .map((w) => `- [ ] 2026-12-12 goal ${w}`).join('\n')}\n`);
+    await many.batch(async () => { await many.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(many.resumes()).toHaveLength(1);
+    expect(many.resumes()[0]).toContain('goal five');
+    expect(many.resumes()[0]).not.toContain('sixth-hidden');
+    expect(many.resumes()[0]).not.toContain('seventh-hidden');
+    expect(many.resumes()[0]).toContain('+2 more open goals in todo.md; they are listed as these are checked off.');
+
+    const few = ledgerPersona();
+    few.writeTodo('# Todo\n- [ ] 2026-12-12 only goal\n- [ ] 2026-12-12 other goal\n');
+    await few.batch(async () => { await few.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(few.resumes()).toHaveLength(1);
+    expect(few.resumes()[0]).not.toContain('more open goals in todo.md');
+  });
+
+  it('交接注入超 5 条 active 同款披露,blocked 清单不加披露', async () => {
+    const g = ledgerPersona();
+    g.writeTodo(`# Todo\n${['one', 'two', 'three', 'four', 'five', 'sixth-hidden', 'seventh-hidden']
+      .map((w) => `- [ ] 2026-12-12 goal ${w}`).join('\n')}\n- [ ] 2026-12-12 stalled goal ⏸ blocked: need their reply\n`);
+    await g.p.onHandoff([], { hardTokens: null });
+    const note = g.injected.find((t) => t.includes('carried over'))!;
+    expect(note).toContain('goal five');
+    expect(note).not.toContain('sixth-hidden');
+    expect(note).not.toContain('seventh-hidden');
+    expect(note).toContain('stalled goal');
+    expect(note.split('+2 more open goals in todo.md')).toHaveLength(2);
+  });
+
+  it('任务批干了写活、账本空且批中未改 todo 时提醒,连击满 2 后第三批停(提醒次数即行为)', async () => {
+    const g = ledgerPersona();
+    for (let k = 0; k < 3; k++) {
+      await g.batch(async () => { await g.call('write_file', { path: `w${k}.md`, content: `c${k}` }); }, g.taskEvent);
+      if (k === 0) {
+        expect(g.blankTodoNotes()).toHaveLength(1);
+        expect(g.blankTodoNotes()[0]).toContain('First call pet_say');
+        expect(g.blankTodoNotes()[0]).toContain('- [x]');
+        expect(g.blankTodoNotes()[0]).toContain('blocked:');
+      }
+    }
+    expect(g.blankTodoNotes()).toHaveLength(2);
+  });
+
+  it('空账本提醒后模型写了 todo:不再提醒,续跑接管', async () => {
+    const g = ledgerPersona();
+    await g.batch(async () => { await g.call('write_file', { path: 'a.md', content: 'x' }); }, g.taskEvent);
+    expect(g.blankTodoNotes()).toHaveLength(1);
+    await g.batch(async () => {
+      await g.call('write_file', { path: TODO_FILE, content: '# Todo\n- [ ] 2026-12-12 finish the report\n' });
+    }, g.taskEvent);
+    expect(g.blankTodoNotes()).toHaveLength(1);
+    expect(g.resumes()).toHaveLength(1);
+    expect(g.resumes()[0]).toContain('finish the report');
+  });
+
+  it('账本只有 blocked 条目时不提醒,非任务批不提醒', async () => {
+    const blocked = ledgerPersona();
+    blocked.writeTodo('# Todo\n- [ ] 2026-12-12 waiting on the venue ⏸ blocked: need their reply\n');
+    await blocked.batch(async () => { await blocked.call('write_file', { path: 'a.md', content: 'x' }); }, blocked.taskEvent);
+    expect(blocked.blankTodoNotes()).toHaveLength(0);
+
+    const plain = ledgerPersona();
+    await plain.batch(async () => { await plain.call('write_file', { path: 'a.md', content: 'x' }); });
+    expect(plain.blankTodoNotes()).toHaveLength(0);
+  });
+
+  it('任务批纯读也算实质工作触发提醒,已汇报时省去 pet_say 首句', async () => {
+    const g = ledgerPersona();
+    writeFileSync(join(g.dir, 'seed.md'), 'seed');
+    await g.batch(async () => { await g.call('read_file', { path: 'seed.md' }); }, g.taskEvent);
+    expect(g.blankTodoNotes()).toHaveLength(1);
+    expect(g.blankTodoNotes()[0]).toContain('First call pet_say');
+    await g.batch(async () => {
+      await g.call('read_file', { path: 'seed.md' });
+      await g.call('fake_say', { script: 'reading done' });
+    }, g.taskEvent);
+    expect(g.blankTodoNotes()).toHaveLength(2);
+    expect(g.blankTodoNotes()[1]).not.toContain('First call pet_say');
+    expect(g.blankTodoNotes()[1]).toContain('has no record of it');
+  });
+
+  it('新用户任务批开启且上一批未触发提醒时清零连击:隔非任务批后重新计 2 次', async () => {
+    const g = ledgerPersona();
+    const taskWrite = (path: string) => g.batch(async () => { await g.call('write_file', { path, content: 'x' }); }, g.taskEvent);
+    await taskWrite('w0.md');
+    expect(g.blankTodoNotes()).toHaveLength(1);
+    // 非任务批:不提醒,上一批标记随之落为未触发。
+    await g.batch(async () => { await g.call('write_file', { path: 'w1.md', content: 'x' }); });
+    expect(g.blankTodoNotes()).toHaveLength(1);
+    await taskWrite('w2.md');
+    expect(g.blankTodoNotes()).toHaveLength(2);
+    await taskWrite('w3.md');
+    expect(g.blankTodoNotes()).toHaveLength(3);
+    await taskWrite('w4.md');
+    expect(g.blankTodoNotes()).toHaveLength(3);
   });
 });
 
