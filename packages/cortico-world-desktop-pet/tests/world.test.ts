@@ -256,18 +256,23 @@ describe('with a pet page', () => {
     expect(host.events.map((e) => e.text)).toEqual(['[answer] 伙伴回答「A?」:自己写了:「都不要」', '[answer] 伙伴关掉了提问「B?」,没有作答。']);
   });
 
-  it('an answer to a replaced question is ignored', async () => {
+  it('pet_say leaves the open question in place: its answer still arrives, until a new pet_ask replaces it', async () => {
     const { world, host } = await mounted();
     const page = await FakePage.open(origin(world));
     cleanup.push(() => page.close());
     await tool(world, 'pet_ask').handler({ question: 'old?', options: ['x'] }, ctx);
     const old = await page.next((m) => m.t === 'ask');
     const out = await tool(world, 'pet_say').handler({ script: '算了' }, ctx) as { text: string };
-    expect(out.text).toContain('替换了还没回答的提问「old?」');
+    expect(out.text).not.toContain('替换了还没回答的提问');
     page.send({ t: 'answer', askId: old.id, index: 0 });
-    page.send({ t: 'text', text: 'ping' });
     await expect.poll(() => host.events.length).toBe(1);
-    expect(host.events[0].type).toBe('desktop-pet.message');
+    expect(host.events[0]).toMatchObject({ type: 'desktop-pet.answer', text: '[answer] 伙伴回答「old?」:选了第 1 项「x」' });
+    expect(host.pushOpts[0]).toEqual({ trigger: 'flush' });
+    // a new pet_ask still replaces the open one, and its receipt says so
+    await tool(world, 'pet_ask').handler({ question: 'again?', options: ['y'] }, ctx);
+    await page.next((m) => m.t === 'ask');
+    const replaced = await tool(world, 'pet_ask').handler({ question: 'newer?', options: ['z'] }, ctx) as { text: string };
+    expect(replaced.text).toContain('替换了还没回答的上一个提问「again?」');
   });
 
   it('pet_move_to waits for the page to report arrival or interruption', async () => {

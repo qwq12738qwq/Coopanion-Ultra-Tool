@@ -512,7 +512,7 @@ function onOrder(m) {
     case 'hide': host?.hide?.(); break;
     case 'type': openTyping(); break;
     case 'throughPause': pauseHeld = m.on === true; stepLend(); break;
-    case 'say': dropAsks(); queue.push({ kind: 'say', id: m.id, beats: m.beats, i: -1 }); holdRoam(20); break;
+    case 'say': queue.push({ kind: 'say', id: m.id, beats: m.beats, i: -1 }); holdRoam(20); break;
     case 'ask': dropAsks(); queue.push({ kind: 'ask', id: m.id, question: m.question, options: m.options || [], own: m.own !== false }); holdRoam(20); break;
     case 'confirm': dropAsks(); rushLines(); queue.push({ kind: 'ask', confirm: true, id: m.id, question: m.question, options: m.options, own: false }); holdRoam(20); break;
     case 'walk': walk(m); break;
@@ -618,7 +618,7 @@ function rushLines() {
   }
 }
 
-/** A newer question replaces the bot's open one; a World's confirmation stays until answered. */
+/** A newer question (or a confirmation) replaces the bot's open one; a World's confirmation stays until answered. A say line never does: an unanswered question survives it. */
 function dropAsks() {
   for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind === 'ask' && !queue[i].confirm) queue.splice(i, 1);
   if (item && item.kind === 'ask' && !item.answered && !item.confirm) closeBubble();

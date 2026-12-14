@@ -1122,6 +1122,37 @@ describe("closing Coo's line with a click", () => {
     expect(p.bubble.classList.contains('ask')).toBe(true);
     expect(p.bubble.hidden).toBe(false);
   });
+
+  it('keeps an unanswered question when a say line follows it, until the question is answered', async () => {
+    const p = page();
+    await expect.poll(() => p.sockets.length).toBe(1);
+    p.onOrder({ t: 'ask', id: 'q', question: '去哪?', options: ['公园'] });
+    p.onOrder({ t: 'say', id: 's', beats: [beat('我来安排')] });
+    p.step(.01); p.step(1); p.step(.01);
+    // the question opened first and still stands; the say line waits behind it
+    expect(p.bubble.classList.contains('ask')).toBe(true);
+    expect(p.bubble.textContent).toContain('去哪?');
+    expect(p.bubble.textContent).not.toContain('我来安排');
+    const opt = p.bubble.querySelector('.b-opt');
+    expect(opt).toBeTruthy();
+    opt.click();
+    expect(p.sockets.flatMap((s) => s.sent).filter((m) => m.t === 'answer')).toEqual([{ t: 'answer', askId: 'q', index: 0 }]);
+  });
+
+  it('a new question still replaces the unanswered one', async () => {
+    const p = page();
+    await expect.poll(() => p.sockets.length).toBe(1);
+    p.onOrder({ t: 'ask', id: 'q1', question: '旧问题', options: ['一'] });
+    p.step(.01); p.step(1); p.step(.01);
+    expect(p.bubble.textContent).toContain('旧问题');
+    p.onOrder({ t: 'ask', id: 'q2', question: '新问题', options: ['二'] });
+    p.step(.01); p.step(1); p.step(.01);
+    expect(p.bubble.classList.contains('ask')).toBe(true);
+    expect(p.bubble.textContent).toContain('新问题');
+    expect(p.bubble.textContent).not.toContain('旧问题');
+    // the replaced question was never answered from here
+    expect(p.sockets.flatMap((s) => s.sent).filter((m) => m.t === 'answer')).toEqual([]);
+  });
 });
 
 describe('the alert for a confirmation', () => {

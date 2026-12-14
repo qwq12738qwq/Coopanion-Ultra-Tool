@@ -2898,9 +2898,7 @@ export class DesktopPetWorld implements World {
     const free = this.sayEnds.at(-1)?.at ?? now;
     const waitSec = (free - now) / 1000;
     this.sayEnds.push({ id, at: free + selfSec * 1000 });
-    const replaced = notice ? null : this.ask?.question ?? null;
-    if (!notice) this.setAsk(null);
-    return { text: this.t.sayReceipt({ waitSec, selfSec, chatOpen: this.chat.size > 0, replaced, dropped, images: shown.blobs.length }) };
+    return { text: this.t.sayReceipt({ waitSec, selfSec, chatOpen: this.chat.size > 0, dropped, images: shown.blobs.length }) };
   }
 
   /**
