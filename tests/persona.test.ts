@@ -993,10 +993,11 @@ describe('todo.md 任务账本自动续跑', () => {
 describe('特权旁路 fork', () => {
   interface ForkCall { id: string; messages: unknown; tools: ToolDef[]; stopWhen?: () => boolean }
 
-  /** 带假 World(speak/write/act 三类工具)与可控 spawnFork/sessionInfo 的 Persona:特权事件命中时应起 notice fork。 */
-  function forkPersona() {
+  /** 带假 World(speak/write/act 三类工具与 MCP 元工具)与可控 spawnFork/sessionInfo 的 Persona:特权事件命中时应起 notice fork。 */
+  function forkPersona(mcpModeRef: { mode: 'dev' | 'normal' } = { mode: 'dev' }) {
     const dir = mkdtempSync(join(tmpdir(), 'coo-persona-'));
     const roles: string[] = [];
+    const mcpCalled: string[] = [];
     const tool = (name: string, tags: string[], handler: (args: Record<string, unknown>, c: { role: string }) => Promise<string> = async () => 'ok') => ({
       name, tags, description: '', parameters: { type: 'object', properties: {} }, handler,
     });
@@ -1007,9 +1008,13 @@ describe('特权旁路 fork', () => {
         tool('fake_write', ['write']),
         tool('fake_act', ['act']),
         tool('fake_read', ['read']),
+        tool('mcp_call', ['act'], async (args) => { mcpCalled.push(String(args.id ?? '')); return 'ok'; }),
+        tool('mcp_list', ['read']),
+        tool('mcp_register', ['act']),
+        tool('mcp_unregister', ['act']),
       ],
     };
-    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld] } as never);
+    const p = new CoopanionPersona({ memoryDir: dir, worlds: [fakeWorld], mcpModeRef } as never);
     const injected: string[] = [];
     const forks: ForkCall[] = [];
     const snapshot = [{ stub: 'main-snapshot' }] as never;
@@ -1034,8 +1039,10 @@ describe('特权旁路 fork', () => {
     const failFork = async () => { rejectFork?.(new Error('endpoint 400')); rejectFork = null; await new Promise((r) => setTimeout(r, 0)); };
     /** 以一条普通内部事件打开批次模拟主会话忙时(优先事件须在此之后投递才叉)。 */
     const goBusy = () => deliver([{ type: 'test.wake', origin: 'internal', text: 'working' }]);
+    const forkText = (index = 0) => ((forks[index]!.messages as Array<{ item?: { content?: Array<{ text?: string }>; output?: string } }>)
+      .map((m) => m.item?.content?.[0]?.text ?? m.item?.output ?? '').join('\n'));
     return {
-      dir, p, injected, forks, roles, deliver, goBusy, alarmEvent, flushFork, failFork, snapshot,
+      dir, p, injected, forks, roles, mcpCalled, deliver, goBusy, alarmEvent, flushFork, failFork, snapshot, forkText,
       setSnapshot: (value: unknown) => { currentSnapshot = value; },
     };
   }
@@ -1050,7 +1057,7 @@ describe('特权旁路 fork', () => {
     expect(decl.outputTap).toBeUndefined();
     const names = decl.tools().map((t) => t.name);
     for (const name of ['fake_say', 'read_file', 'list_files', 'glob_files', 'grep_files', 'end_turn']) expect(names).toContain(name);
-    for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read']) expect(names).not.toContain(name);
+    for (const name of ['write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act', 'fake_read', 'mcp_call', 'mcp_list', 'mcp_register', 'mcp_unregister']) expect(names).not.toContain(name);
   });
 
   it('提醒事件 → notice fork 消息只含会话头、最近有限记录、优先事件与尾部范围指令', () => {
@@ -1102,8 +1109,11 @@ describe('特权旁路 fork', () => {
     expect(last.item.content?.[0]?.text).toContain('side channel');
     expect(last.item.content?.[0]?.text).toContain('exactly once');
     expect(last.item.content?.[0]?.text).toContain('Do not continue the main task');
+    // 闹钟沿用 convey 版范围指令,且 fork 不含 mcp_call(文本完整、无需查证)。
+    expect(last.item.content?.[0]?.text).toContain('Convey only');
     const names = f.forks[0]!.tools.map((t) => t.name);
     expect(names).toContain('fake_say');
+    expect(names).not.toContain('mcp_call');
     expect(names).not.toContain('write_file');
     expect(f.injected.some((t) => t.includes('side fork'))).toBe(true);
   });
@@ -1128,6 +1138,94 @@ describe('特权旁路 fork', () => {
     f.deliver([{ type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:01:00+08:00', meta: { priority: true }, text: 'urgent' }]);
     expect(f.forks).toHaveLength(1);
     expect(f.forks[0]!.id).toBe('notice');
+  });
+
+  it('优先插话 fork 含 mcp_call 且任意服务 id 放行(调用计数即行为),noticeSpoke 只由 speak 置位,查证版范围指令在范围内', async () => {
+    const f = forkPersona();
+    f.goBusy();
+    f.deliver([{ type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:01:00+08:00', meta: { priority: true }, text: 'check it for me' }]);
+    expect(f.forks).toHaveLength(1);
+    const opts = f.forks[0]!;
+    const names = opts.tools.map((t) => t.name);
+    expect(names).toContain('mcp_call');
+    for (const gone of ['mcp_list', 'mcp_register', 'mcp_unregister', 'write_file', 'edit_file', 'append_file', 'delete_file', 'move_file', 'save_blob', 'fake_write', 'fake_act']) {
+      expect(names).not.toContain(gone);
+    }
+    expect(f.forkText()).toContain('read-only tools and MCP calls');
+    expect(f.forkText()).toContain('verify the facts you need');
+    expect(f.forkText()).toContain('pet_say exactly once to report the result');
+    expect(f.forkText()).toContain('Do not continue the main task');
+    expect(f.forkText()).not.toContain('Convey only');
+    const call = opts.tools.find((t) => t.name === 'mcp_call')!;
+    expect(opts.stopWhen?.()).toBe(false);
+    await call.handler({ id: 'any-service', tool: 'now', args: {} }, { role: 'notice' } as never);
+    await call.handler({ id: 'other-service', tool: 'now', args: {} }, { role: 'notice' } as never);
+    expect(f.mcpCalled).toEqual(['any-service', 'other-service']);
+    // mcp_call 不置位 noticeSpoke:仍未发言,stopWhen 仍为假。
+    expect(opts.stopWhen?.()).toBe(false);
+    const say = opts.tools.find((t) => t.name === 'fake_say')!;
+    await say.handler({}, { role: 'notice' } as never);
+    expect(opts.stopWhen?.()).toBe(true);
+  });
+
+  it('mcp-notice fork 只放行 meta.service 的服务:作用域外被拒且原 handler 零调用(计数即行为),作用域内放行', async () => {
+    const f = forkPersona();
+    f.goBusy();
+    f.deliver([{ type: 'desktop-pet.mcp-notice', origin: 'external', ts: '2026-12-13T10:02:00+08:00', text: '[mcp] weather changed', meta: { service: 'weather' } }]);
+    expect(f.forks).toHaveLength(1);
+    const opts = f.forks[0]!;
+    expect(opts.tools.map((t) => t.name)).toContain('mcp_call');
+    expect(f.forkText()).toContain('verify the facts you need');
+    expect(f.forkText()).not.toContain('Convey only');
+    const call = opts.tools.find((t) => t.name === 'mcp_call')!;
+    const blocked = await call.handler({ id: 'other-service', tool: 'now', args: {} }, { role: 'notice' } as never) as { text: string; failed?: boolean };
+    expect(blocked.failed).toBe(true);
+    expect(blocked.text).toContain('weather');
+    expect(f.mcpCalled).toEqual([]);
+    await call.handler({ id: 'weather', tool: 'now', args: {} }, { role: 'notice' } as never);
+    expect(f.mcpCalled).toEqual(['weather']);
+    expect(opts.stopWhen?.()).toBe(false);
+  });
+
+  it('mcp-notice 无 meta.service 时不授 mcp_call(fail-closed)', async () => {
+    const f = forkPersona();
+    f.goBusy();
+    f.deliver([{ type: 'desktop-pet.mcp-notice', origin: 'external', ts: '2026-12-13T10:03:00+08:00', text: '[mcp] something changed' }]);
+    expect(f.forks).toHaveLength(1);
+    expect(f.forks[0]!.tools.map((t) => t.name)).not.toContain('mcp_call');
+    expect(f.forkText()).toContain('Convey only');
+  });
+
+  it('普通模式与开发模式下优先插话 fork 的 mcp_call 都放行(生命周期口径两模式一致)', async () => {
+    for (const mode of ['normal', 'dev'] as const) {
+      const f = forkPersona({ mode });
+      f.goBusy();
+      f.deliver([{ type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:04:00+08:00', meta: { priority: true }, text: 'check it for me' }]);
+      expect(f.forks).toHaveLength(1);
+      const names = f.forks[0]!.tools.map((t) => t.name);
+      expect(names).toContain('mcp_call');
+      expect(names).not.toContain('mcp_register');
+      expect(names).not.toContain('mcp_unregister');
+      const call = f.forks[0]!.tools.find((t) => t.name === 'mcp_call')!;
+      await call.handler({ id: 'svc', tool: 'now', args: {} }, { role: 'notice' } as never);
+      expect(f.mcpCalled).toEqual(['svc']);
+    }
+  });
+
+  it('混合批次以首个命中事件定级:先闹钟则无 mcp_call,先优先插话则含 mcp_call', () => {
+    const priority = { type: 'desktop-pet.message', origin: 'external', ts: '2026-12-13T10:05:00+08:00', meta: { priority: true }, text: 'urgent' };
+    const alarmFirst = forkPersona();
+    alarmFirst.goBusy();
+    alarmFirst.deliver([alarmFirst.alarmEvent, priority]);
+    expect(alarmFirst.forks).toHaveLength(1);
+    expect(alarmFirst.forks[0]!.tools.map((t) => t.name)).not.toContain('mcp_call');
+    expect(alarmFirst.forkText()).toContain('Convey only');
+    const priorityFirst = forkPersona();
+    priorityFirst.goBusy();
+    priorityFirst.deliver([priority, priorityFirst.alarmEvent]);
+    expect(priorityFirst.forks).toHaveLength(1);
+    expect(priorityFirst.forks[0]!.tools.map((t) => t.name)).toContain('mcp_call');
+    expect(priorityFirst.forkText()).toContain('verify the facts you need');
   });
 
   it('fork 在途时优先事件不重复叉,结束后可再叉', async () => {
