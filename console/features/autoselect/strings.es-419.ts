@@ -20,6 +20,9 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `No se pudo leer la lista de proveedores: ${msg}`,
   backendFailed: (msg: string) => `Error al sincronizar la configuración del backend: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marcado como no disponible por el backend: ${failures} fallos consecutivos${error ? `, ${error}` : ''}${nextProbe ? `, próxima prueba ${nextProbe}` : ''}`,
-  footnote: (key: string) => `El orden y el umbral viven en la configuración del backend y se aplican por modo: el primer proveedor disponible del orden del modo actual está en uso, y tras esa cantidad de fallos consecutivos toma el relevo el siguiente. Los proveedores no disponibles se prueban cada hora y vuelven a su lugar al superarla. El antiguo prototipo local (clave de localStorage: ${key}) se migra una sola vez, solo mientras la configuración del backend está vacía, y nunca se vuelve a leer.`,
+  enabledLabel: 'Activar la selección automática',
+  closedManual: 'Desactivado: rige el cambio manual de la página «Conexiones de modelo»',
+  fallbackManual: (name: string) => `En uso ahora (respaldo manual): ${name}`,
+  footnote: (key: string) => `El orden y el umbral viven en la configuración del backend y se aplican por modo: el primer proveedor disponible del orden del modo actual está en uso, y tras esa cantidad de fallos consecutivos toma el relevo el siguiente. Los proveedores no disponibles se prueban cada hora y vuelven a su lugar al superarla. Con el interruptor superior desactivado, el orden y el umbral solo quedan guardados en el backend sin efecto; rige el cambio manual de la página «Conexiones de modelo». El antiguo prototipo local (clave de localStorage: ${key}) se migra una sola vez, solo mientras la configuración del backend está vacía, y nunca se vuelve a leer.`,
   loading: 'Cargando…',
 };

@@ -20,6 +20,9 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `Falha ao ler a lista de provedores: ${msg}`,
   backendFailed: (msg: string) => `Falha ao sincronizar a configuração do backend: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marcado como indisponível pelo backend: ${failures} falhas consecutivas${error ? `, ${error}` : ''}${nextProbe ? `, próxima verificação ${nextProbe}` : ''}`,
-  footnote: (key: string) => `A ordem e o limite ficam na configuração do backend e valem por modo: o primeiro provedor disponível da ordem do modo atual está em uso e, após esse número de falhas consecutivas, o próximo assume. Provedores indisponíveis são verificados a cada hora e voltam ao seu lugar quando passam. O antigo protótipo local (chave do localStorage: ${key}) é migrado uma única vez, só enquanto a configuração do backend está vazia, e nunca mais é lido.`,
+  enabledLabel: 'Ativar a seleção automática',
+  closedManual: 'Desativada: vale a troca manual na página «Conexões de modelo»',
+  fallbackManual: (name: string) => `Em uso agora (recurso manual): ${name}`,
+  footnote: (key: string) => `A ordem e o limite ficam na configuração do backend e valem por modo: o primeiro provedor disponível da ordem do modo atual está em uso e, após esse número de falhas consecutivas, o próximo assume. Provedores indisponíveis são verificados a cada hora e voltam ao seu lugar quando passam. Com a chave acima desativada, a ordem e o limite ficam apenas salvos no backend, sem efeito; vale a troca manual na página «Conexões de modelo». O antigo protótipo local (chave do localStorage: ${key}) é migrado uma única vez, só enquanto a configuração do backend está vazia, e nunca mais é lido.`,
   loading: 'Carregando…',
 };

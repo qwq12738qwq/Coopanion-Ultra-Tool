@@ -11,6 +11,10 @@
  * 透明顺延只在该次尝试尚未向调用方送出任何流式事件时发生：已经送出内容的请求换供应商会
  * 重复生成并可能重复执行已派发的工具调用，故直接抛出原错误，由上层重提交时改走下一个
  * 未失效供应商。
+ *
+ * 主开关 `enabled` 决定听谁的：关时完全直通默认目标（手动选择的当前端点），不计数、不探测；
+ * 开且当前模式顺序非空时接管，开但顺序为空时回落默认目标。开关翻转（任一方向）清空全部
+ * 健康状态，重新开启从头计数。顺序与阈值在关时保留不动，不起作用。
  */
 import { GenerationError, type GenerateOptions, type Generation } from 'cortico/core/generation.ts';
 import type { ModelSpec } from 'cortico/core/types.ts';
@@ -34,6 +38,8 @@ export interface AutoSelectTarget {
 
 /** 实时读取的自动选择配置；每次请求与每次探测调度时现读。 */
 export interface AutoSelectConfig {
+  /** 主开关：关时直通手动当前端点，不计数不探测；缺省由装配层给 false。 */
+  enabled: boolean;
   normalOrder: string[];
   devOrder: string[];
   threshold: number;
@@ -52,6 +58,8 @@ export interface AutoSelectDeps {
   fallback: (request: Request, options?: GenerateOptions) => Promise<Generation>;
   /** 现成连接测试对失效供应商的复探；返回恢复与否及原因。 */
   probe: (name: string) => Promise<AutoSelectProbeResult>;
+  /** 手动选择的当前端点名（直通/回落时的当前来源）；未注入时当前来源只报 manual。 */
+  activeName?: () => string | null;
   now?: () => number;
   warn?: (message: string, err?: unknown) => void;
 }
@@ -68,10 +76,15 @@ export interface AutoSelectProviderState {
 
 /** 状态面：前端读取的最小面（计数、是否失效、错误摘要、下次探测时刻）。 */
 export interface AutoSelectSnapshot {
+  /** 主开关本身（自动选择是否接管）；与顺序是否配齐无关。 */
   enabled: boolean;
+  /** 本次请求实际听谁的：开关开且当前模式顺序非空为 autoSelect，其余为 manual（手动当前端点）。 */
+  takeover: boolean;
+  source: 'autoSelect' | 'manual';
   mode: AutoSelectMode;
   threshold: number;
   probeMs: number;
+  /** 当前实际使用的供应商：接管时为当前模式顺序第一个可用者，未接管时为手动当前端点。 */
   current: string | null;
   providers: AutoSelectProviderState[];
 }
@@ -128,8 +141,19 @@ export class AutoSelectSelector {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private probing = false;
   private stopped = false;
+  /** 上次观察到的主开关值；翻转时清空健康状态（见 `syncEnabled`）。 */
+  private lastEnabled: boolean;
 
-  constructor(private readonly deps: AutoSelectDeps) {}
+  constructor(private readonly deps: AutoSelectDeps) {
+    this.lastEnabled = deps.config().enabled === true;
+  }
+
+  /** 主开关翻转（任一方向）清空全部计数/失效/错误状态：关闭期间无累积，再开启从头计数。 */
+  private syncEnabled(cfg: AutoSelectConfig): void {
+    if (cfg.enabled === this.lastEnabled) return;
+    this.lastEnabled = cfg.enabled === true;
+    this.health.clear();
+  }
 
   private now(): number { return this.deps.now?.() ?? Date.now(); }
 
@@ -147,11 +171,13 @@ export class AutoSelectSelector {
     return [...new Set(raw.map((n) => n.trim()).filter(Boolean))];
   }
 
-  /** 按当前模式顺序尝试各供应商；无配置顺序时直通默认目标。 */
+  /** 按当前模式顺序尝试各供应商；主开关关或无配置顺序时直通默认目标（手动当前端点）。 */
   async respond(request: Request, options?: GenerateOptions): Promise<Generation> {
     // 诊断请求（连接测试、传输层比较请求）不经此层计数：它们指定了自己的目标端点。
     if (options?.diagnostic) return this.deps.fallback(request, options);
     const cfg = this.deps.config();
+    this.syncEnabled(cfg);
+    if (!cfg.enabled) return this.deps.fallback(request, options);
     const order = this.orderFor(this.deps.mode(), cfg);
     if (!order.length) return this.deps.fallback(request, options);
     const threshold = saneThreshold(cfg.threshold);
@@ -201,19 +227,27 @@ export class AutoSelectSelector {
     return this.deps.fallback(request, options);
   }
 
-  /** 状态面读数：两个模式顺序的并集加有记录的供应商，当前模式第一个可用者为当前使用。 */
+  /** 状态面读数：主开关与实际来源（接管中/手动）加各供应商计数读数；当前使用按来源给出。 */
   snapshot(): AutoSelectSnapshot {
     const mode = this.deps.mode();
     const cfg = this.deps.config();
+    this.syncEnabled(cfg);
     const names = [...new Set([...this.orderFor('normal', cfg), ...this.orderFor('dev', cfg), ...this.health.keys()])];
     const order = this.orderFor(mode, cfg);
+    const takeover = cfg.enabled === true && order.length > 0;
     let current: string | null = null;
-    for (const name of order) {
-      if (this.health.get(name)?.invalid) continue;
-      if (this.deps.target(name)?.spec?.model) { current = name; break; }
+    if (takeover) {
+      for (const name of order) {
+        if (this.health.get(name)?.invalid) continue;
+        if (this.deps.target(name)?.spec?.model) { current = name; break; }
+      }
+    } else {
+      current = this.deps.activeName?.() ?? null;
     }
     return {
-      enabled: order.length > 0,
+      enabled: cfg.enabled === true,
+      takeover,
+      source: takeover ? 'autoSelect' : 'manual',
       mode,
       threshold: saneThreshold(cfg.threshold),
       probeMs: saneProbeMs(cfg.probeMs),
@@ -245,9 +279,12 @@ export class AutoSelectSelector {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
   }
 
-  /** 立即探测全部到期的失效供应商（单飞：探测进行中再次调用直接返回）。 */
+  /** 立即探测全部到期的失效供应商（单飞：探测进行中再次调用直接返回）；主开关关时不探。 */
   async probeDueNow(): Promise<void> {
     if (this.probing) return;
+    const early = this.deps.config();
+    this.syncEnabled(early);
+    if (!early.enabled) return;
     this.probing = true;
     try {
       const cfg = this.deps.config();

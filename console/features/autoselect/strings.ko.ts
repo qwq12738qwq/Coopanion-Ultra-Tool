@@ -20,6 +20,9 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `공급자 목록을 읽지 못했습니다: ${msg}`,
   backendFailed: (msg: string) => `백엔드 설정 동기화 실패: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `백엔드에서 사용 불가로 표시됨: 연속 실패 ${failures}회${error ? `, ${error}` : ''}${nextProbe ? `, 다음 확인 ${nextProbe}` : ''}`,
-  footnote: (key: string) => `순서와 임계값은 백엔드 설정에 저장되며 현재 모드 순서로 적용됩니다: 사용 중인 제공자는 해당 순서에서 처음 사용 가능한 제공자이고, 연속 실패가 임계값에 닿으면 다음으로 넘어갑니다. 사용 불가 제공자는 매시간 확인되며 통과하면 원래 자리로 돌아갑니다. 로컬의 이전 프로토타입(localStorage 키: ${key})은 백엔드 설정이 비어 있을 때 한 번만 이전되고 이후에는 더 이상 읽지 않습니다.`,
+  enabledLabel: '자동 선택 사용',
+  closedManual: '꺼짐: 모델 연결 페이지의 수동 전환을 따릅니다',
+  fallbackManual: (name: string) => `현재 사용 중 (수동 폴백): ${name}`,
+  footnote: (key: string) => `순서와 임계값은 백엔드 설정에 저장되며 현재 모드 순서로 적용됩니다: 사용 중인 제공자는 해당 순서에서 처음 사용 가능한 제공자이고, 연속 실패가 임계값에 닿으면 다음으로 넘어갑니다. 사용 불가 제공자는 매시간 확인되며 통과하면 원래 자리로 돌아갑니다. 위쪽 스위치가 꺼져 있으면 순서와 임계값은 백엔드에 저장만 될 뿐 적용되지 않으며, 모든 것은 모델 연결 페이지의 수동 전환을 따릅니다.로컬의 이전 프로토타입(localStorage 키: ${key})은 백엔드 설정이 비어 있을 때 한 번만 이전되고 이후에는 더 이상 읽지 않습니다.`,
   loading: '로딩 중…',
 };

@@ -50,15 +50,16 @@ const configWith = (companion: Record<string, unknown>): CoreConfig => ({
 } as unknown as CoreConfig);
 
 describe('readAutoSelectConfig', () => {
-  it('解析逗号串顺序并给出阈值 3 与探测 3600 秒缺省', () => {
+  it('解析逗号串顺序并给出阈值 3 与探测 3600 秒缺省，主开关缺省关', () => {
     expect(readAutoSelectConfig(configWith({ autoSelectNormalOrder: 'a, b, a' }))).toEqual({
-      normalOrder: ['a', 'b'], devOrder: [], threshold: 3, probeMs: 3_600_000,
+      enabled: false, normalOrder: ['a', 'b'], devOrder: [], threshold: 3, probeMs: 3_600_000,
     });
     expect(AUTOSELECT_DEFAULT_PROBE_SEC).toBe(3600);
   });
 
   it('读出配置的阈值与探测秒数', () => {
-    const cfg = readAutoSelectConfig(configWith({ autoSelectThreshold: 5, autoSelectProbeSec: 60 }));
+    const cfg = readAutoSelectConfig(configWith({ autoSelectEnabled: true, autoSelectThreshold: 5, autoSelectProbeSec: 60 }));
+    expect(cfg.enabled).toBe(true);
     expect(cfg.threshold).toBe(5);
     expect(cfg.probeMs).toBe(60_000);
   });
@@ -70,7 +71,7 @@ describe('installAutoSelect', () => {
       a: async () => { throw fail429('a'); },
       b: async () => answered('b', 'model-b'),
     });
-    const config = configWith({ autoSelectNormalOrder: 'a,b', autoSelectThreshold: 1 });
+    const config = configWith({ autoSelectEnabled: true, autoSelectNormalOrder: 'a,b', autoSelectThreshold: 1 });
     const handle = installAutoSelect(core, config, { mode: 'normal' }, { port: () => null, password: () => '' });
     try {
       const out = await llm.respond({ model: 'model-a', input: [] } as never, {});
@@ -104,7 +105,7 @@ describe('installAutoSelect', () => {
       a: async () => answered('a', 'model-a'),
       b: async () => answered('b', 'model-b'),
     });
-    const config = configWith({ autoSelectDevOrder: 'b,a' });
+    const config = configWith({ autoSelectEnabled: true, autoSelectDevOrder: 'b,a' });
     const handle = installAutoSelect(core, config, { mode: 'dev' }, { port: () => null, password: () => '' });
     try {
       const forkClient = llm.bind!();

@@ -20,6 +20,9 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `Échec de lecture de la liste des fournisseurs : ${msg}`,
   backendFailed: (msg: string) => `Échec de la synchronisation de la configuration backend : ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marqué indisponible par le backend : ${failures} échecs consécutifs${error ? `, ${error}` : ''}${nextProbe ? `, prochain test ${nextProbe}` : ''}`,
-  footnote: (key: string) => `L'ordre et le seuil vivent dans la configuration backend et s'appliquent par mode : le premier fournisseur disponible de l'ordre du mode courant est en cours d'utilisation, et après ce nombre d'échecs consécutifs le suivant prend le relais. Les fournisseurs indisponibles sont testés toutes les heures et retrouvent leur place une fois le test réussi. L'ancien prototype local (clé localStorage : ${key}) n'est migré qu'une fois, tant que la configuration backend est vide, puis n'est plus jamais lu.`,
+  enabledLabel: 'Activer la sélection automatique',
+  closedManual: 'Désactivé : le changement manuel de la page « Connexions modèle » s’applique',
+  fallbackManual: (name: string) => `En cours d’utilisation (repli manuel) : ${name}`,
+  footnote: (key: string) => `L'ordre et le seuil vivent dans la configuration backend et s'appliquent par mode : le premier fournisseur disponible de l'ordre du mode courant est en cours d'utilisation, et après ce nombre d'échecs consécutifs le suivant prend le relais. Les fournisseurs indisponibles sont testés toutes les heures et retrouvent leur place une fois le test réussi. Quand l’interrupteur en haut est désactivé, l’ordre et le seuil restent seulement enregistrés dans le backend sans effet ; le changement manuel de la page « Connexions modèle » s’applique. L'ancien prototype local (clé localStorage : ${key}) n'est migré qu'une fois, tant que la configuration backend est vide, puis n'est plus jamais lu.`,
   loading: 'Chargement…',
 };

@@ -30,7 +30,10 @@ const zh = {
   loadFailed: (msg: string) => `供应商列表读取失败：${msg}`,
   backendFailed: (msg: string) => `后端配置同步失败：${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `后端标记失效：连续失败 ${failures} 次${error ? `，${error}` : ''}${nextProbe ? `，${nextProbe} 再探测` : ''}`,
-  footnote: (key: string) => `顺序与次数保存在后端配置，按当前模式顺序生效：当前使用第一个可用供应商，连续失败达到次数时顺延到下一个；失效供应商每小时探测一次，恢复后回到原来的位置。本机旧原型（localStorage 键：${key}）只在后端配置为空时一次性迁移，之后不再读取。`,
+  enabledLabel: '启用自动选择',
+  closedManual: '已关闭：按模型供应商页的手动切换',
+  fallbackManual: (name: string) => `当前使用（手动回落）：${name}`,
+  footnote: (key: string) => `顺序与次数保存在后端配置，按当前模式顺序生效：当前使用第一个可用供应商，连续失败达到次数时顺延到下一个；失效供应商每小时探测一次，恢复后回到原来的位置。顶部开关关闭时，顺序与次数只保存在后端不起作用，一切按模型供应商页的手动切换。本机旧原型（localStorage 键：${key}）只在后端配置为空时一次性迁移，之后不再读取。`,
   loading: '加载中…',
 };
 
@@ -54,7 +57,10 @@ export const en: typeof zh = {
   loadFailed: (msg: string) => `Failed to read the provider list: ${msg}`,
   backendFailed: (msg: string) => `Backend configuration sync failed: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marked unavailable by the backend: ${failures} consecutive failures${error ? `, ${error}` : ''}${nextProbe ? `, next probe ${nextProbe}` : ''}`,
-  footnote: (key: string) => `Order and threshold live in the backend configuration and apply per mode: the first available provider in the current mode's order is in use, and after that many consecutive failures the next one takes over. Unavailable providers are probed hourly and return to their place once they pass. The old local prototype (localStorage key: ${key}) is migrated once, only while the backend configuration is empty, and never read again.`,
+  enabledLabel: 'Enable automatic selection',
+  closedManual: 'Off: the manual switch on the Model connections page applies',
+  fallbackManual: (name: string) => `In use now (manual fallback): ${name}`,
+  footnote: (key: string) => `Order and threshold live in the backend configuration and apply per mode: the first available provider in the current mode's order is in use, and after that many consecutive failures the next one takes over. Unavailable providers are probed hourly and return to their place once they pass. With the switch at the top off, order and threshold are only kept in the backend and do nothing; the manual switch on the Model connections page applies. The old local prototype (localStorage key: ${key}) is migrated once, only while the backend configuration is empty, and never read again.`,
   loading: 'Loading…',
 };
 

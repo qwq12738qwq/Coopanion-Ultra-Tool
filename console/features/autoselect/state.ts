@@ -29,6 +29,8 @@ export const AUTOSELECT_GROUP = 'companion';
 export const NORMAL_ORDER_KEY = 'companion.autoSelectNormalOrder';
 export const DEV_ORDER_KEY = 'companion.autoSelectDevOrder';
 export const THRESHOLD_KEY = 'companion.autoSelectThreshold';
+/** 主开关配置键：关时一切按手动切换（缺省 false），开且顺序非空时自动选择接管。 */
+export const ENABLED_KEY = 'companion.autoSelectEnabled';
 
 /** 后端顺序串解析为供应商名列表：去空白、丢空项、按首次出现去重；非字符串读为空列表。 */
 export function parseBackendOrder(raw: unknown): string[] {
@@ -89,6 +91,12 @@ export function downFromStatus(providers: unknown): Map<string, BackendDownInfo>
     });
   }
   return down;
+}
+
+/** 从 `/api/status` 的 `autoSelect` 字段读主开关；形状不合返回 null（页面保留当前值）。 */
+export function enabledOf(autoSelect: unknown): boolean | null {
+  if (!isRecordLoose(autoSelect)) return null;
+  return typeof autoSelect.enabled === 'boolean' ? autoSelect.enabled : null;
 }
 
 /** 失效集合 = readiness 失效 ∪ 后端标记失效，同一套呈现（is-unavailable 与状态位）消费它。 */

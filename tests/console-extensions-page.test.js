@@ -76,6 +76,7 @@ function stub(over = {}) {
     else if (u === '/api/webui/manifest') body = { protocolVersion: CONSOLE_PROTOCOL_VERSION, framework: {}, providers: over.pages ?? [] };
     else if (u === '/api/worlds/visibility') body = { driftedWorlds: over.driftedWorlds ?? [] };
     else if (u === '/api/providers') body = { scope: 'test-provider-tabs', active: over.active ?? '', providers: over.providers ?? [] };
+    else if (u === '/api/status') body = { autoSelect: { enabled: over.autoSelectEnabled ?? false } };
     else if (u.startsWith('/api/providers/') && u.endsWith('/delete')) { over.onDelete?.(u); body = { ok: true }; }
     else if (u.startsWith('/api/providers/')) { const name = decodeURIComponent(u.slice('/api/providers/'.length)); body = { name, revision: 'r1', references: over.references?.[name] ?? [], entry: { kind: 'openai', baseUrl: 'https://example.invalid', spec: { model: 'm' } }, secret: null }; }
     else if (u === '/api/provider-modules') body = [];
@@ -791,6 +792,17 @@ describe('provider connection cards', () => {
     trash('a').click(); await flush();
     answer(true); await flush(60);
     expect(deleted).toEqual(['/api/providers/a/delete']);
+  });
+  it('disables the manual switch buttons while automatic selection is on', async () => {
+    const on = await openConnections({ active: 'a', autoSelectEnabled: true });
+    const onBtn = on.root.querySelector('.connection-card[data-provider="b"] .connection-activate');
+    expect(onBtn.disabled).toBe(true);
+    expect(onBtn.title).toBe(providerStrings.autoSelectOn);
+    lives.splice(0).forEach(life => life.dispose()); document.body.replaceChildren();
+    const off = await openConnections({ active: 'a' });
+    const offBtn = off.root.querySelector('.connection-card[data-provider="b"] .connection-activate');
+    expect(offBtn.disabled).toBe(false);
+    expect(offBtn.title).toBe(providerStrings.activate);
   });
   it('reorders the cards by dragging and keeps the order for the next visit', async () => {
     window.localStorage.clear();

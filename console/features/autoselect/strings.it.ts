@@ -20,6 +20,9 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `Impossibile leggere l’elenco dei fornitori: ${msg}`,
   backendFailed: (msg: string) => `Sincronizzazione della configurazione del backend non riuscita: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marcato non disponibile dal backend: ${failures} fallimenti consecutivi${error ? `, ${error}` : ''}${nextProbe ? `, prossimo controllo ${nextProbe}` : ''}`,
-  footnote: (key: string) => `Ordine e soglia risiedono nella configurazione del backend e valgono per modalità: il primo provider disponibile nell'ordine della modalità corrente è in uso e, dopo quel numero di fallimenti consecutivi, subentra il successivo. I provider non disponibili vengono controllati ogni ora e tornano al loro posto quando superano il controllo. Il vecchio prototipo locale (chiave localStorage: ${key}) viene migrato una sola volta, solo finché la configurazione del backend è vuota, e non viene più letto.`,
+  enabledLabel: 'Attiva la selezione automatica',
+  closedManual: 'Disattiva: vale il passaggio manuale nella pagina «Connessioni modello»',
+  fallbackManual: (name: string) => `In uso ora (riserva manuale): ${name}`,
+  footnote: (key: string) => `Ordine e soglia risiedono nella configurazione del backend e valgono per modalità: il primo provider disponibile nell'ordine della modalità corrente è in uso e, dopo quel numero di fallimenti consecutivi, subentra il successivo. I provider non disponibili vengono controllati ogni ora e tornano al loro posto quando superano il controllo. Con l’interruttore in alto disattivato, ordine e soglia restano solo salvati nel backend senza effetto; vale il passaggio manuale nella pagina «Connessioni modello». Il vecchio prototipo locale (chiave localStorage: ${key}) viene migrato una sola volta, solo finché la configurazione del backend è vuota, e non viene più letto.`,
   loading: 'Caricamento…',
 };

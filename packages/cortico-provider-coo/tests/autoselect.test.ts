@@ -41,9 +41,10 @@ function fakeSupplier(name: string): FakeSupplier {
   };
 }
 
-function rig(opts: { mode?: AutoSelectMode; probe?: (name: string) => Promise<AutoSelectProbeResult>; now?: () => number } = {}) {
+function rig(opts: { mode?: AutoSelectMode; probe?: (name: string) => Promise<AutoSelectProbeResult>; now?: () => number; activeName?: string } = {}) {
   const suppliers = new Map<string, FakeSupplier>();
   const config: AutoSelectConfig = {
+    enabled: true,
     normalOrder: ['a', 'b'], devOrder: ['b', 'a'],
     threshold: 3, probeMs: AUTOSELECT_DEFAULT_PROBE_MS,
   };
@@ -59,6 +60,7 @@ function rig(opts: { mode?: AutoSelectMode; probe?: (name: string) => Promise<Au
     fallback,
     probe: opts.probe ?? (async () => false),
     now: opts.now,
+    activeName: () => opts.activeName ?? null,
   });
   const supplier = (name: string) => {
     let found = suppliers.get(name);
@@ -189,7 +191,68 @@ describe('AutoSelectSelector', () => {
     expect(out.origin.instance).toBe('active');
     expect(fallback).toHaveBeenCalledTimes(1);
     expect(supplier('a').calls).toEqual([]);
-    expect(selector.snapshot()).toMatchObject({ enabled: false, current: null });
+    // 主开关仍开、只是顺序为空：回落手动，状态面注明来源为 manual、接管为 false
+    expect(selector.snapshot()).toMatchObject({ enabled: true, takeover: false, source: 'manual', current: null });
+  });
+
+  it('主开关关时完全直通手动端点：已配顺序不起作用、不计数', async () => {
+    const { selector, config, fallback, supplier } = rig({ activeName: 'a' });
+    config.enabled = false;
+    supplier('a').setBehavior(alwaysFail('a', 500));
+    const out = await selector.respond(request(), {});
+    expect(out.origin.instance).toBe('active');
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(supplier('a').calls).toEqual([]);
+    expect(selector.snapshot()).toMatchObject({ enabled: false, takeover: false, source: 'manual', current: 'a' });
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ failures: 0, invalid: false });
+  });
+
+  it('手动切换在关时生效、在开时被顺序覆盖（当前来源随开关变化）', async () => {
+    const { selector, config, supplier } = rig({ activeName: 'b' });
+    supplier('a');
+    supplier('b');
+    config.enabled = false;
+    const manual = await selector.respond(request(), {});
+    expect(manual.origin.instance).toBe('active');
+    config.enabled = true;
+    const auto = await selector.respond(request(), {});
+    // 顺序首位 a 此刻可用，不理会手动端点 b
+    expect(auto.origin.instance).toBe('a');
+    expect(supplier('a').calls.length).toBe(1);
+    expect(selector.snapshot()).toMatchObject({ enabled: true, takeover: true, source: 'autoSelect', current: 'a' });
+  });
+
+  it('开→关→开清空健康状态：此前失效者再开启后恢复可选且从头计数', async () => {
+    const { selector, config, supplier } = rig();
+    config.threshold = 1;
+    supplier('a').setBehavior(alwaysFail('a', 429));
+    supplier('b');
+    await selector.respond(request(), {});
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ invalid: true, failures: 1 });
+    config.enabled = false;
+    // 关闭期间直通，不累积计数；状态面健康已清零
+    await selector.respond(request(), {});
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ invalid: false, failures: 0, lastError: null });
+    supplier('a').setBehavior(async () => answered('a'));
+    config.enabled = true;
+    const out = await selector.respond(request(), {});
+    expect(out.origin.instance).toBe('a');
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ failures: 0, invalid: false });
+  });
+
+  it('主开关关时探测不执行', async () => {
+    let now = 1_000_000;
+    const probe = vi.fn(async () => true);
+    const { selector, config, supplier } = rig({ now: () => now, probe });
+    config.threshold = 1;
+    config.probeMs = 60_000;
+    supplier('a').setBehavior(alwaysFail('a', 429));
+    supplier('b');
+    await selector.respond(request(), {});
+    config.enabled = false;
+    now += 120_000;
+    await selector.probeDueNow();
+    expect(probe).not.toHaveBeenCalled();
   });
 
   it('非重试类错误（400）不计数、不顺延、直接抛出', async () => {

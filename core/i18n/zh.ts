@@ -15,6 +15,7 @@ export default {
     autoSelectDevOrder: { title: '供应商优先序（开发模式）', description: '逗号分隔的供应商名列表，前面的优先。同一供应商连续失败达到阈值时改用下一个；留空则关闭自动选择，继续手动选择的当前模型。' },
     autoSelectThreshold: { title: '连续失败阈值', description: '同一供应商连续失败达到这个次数就标记失效，改用下一个未失效的供应商。缺省 3。' },
     autoSelectProbeSec: { title: '失效探测间隔（秒）', description: '失效的供应商每隔这么久用连接测试探测一次，恢复后计数清零并回到原来的位置。缺省 3600（1 小时）。' },
+    autoSelectEnabled: { title: '启用自动选择', description: '开启后按「自动选择」页的优先顺序选用供应商，模型供应商页的手动切换停用；关闭时完全按手动选择的当前模型，顺序与阈值保留不动。缺省关闭。' },
     roundsSoft: { title: '收尾提醒', suffix: '次', description: '单次唤醒请求模型达到此次数时，提醒 Coo 完成当前任务后结束本轮。' },
     roundsHard: { title: '单次唤醒上限', suffix: '次', description: '单次唤醒最多请求模型的次数，达到后结束本轮。' },
   },

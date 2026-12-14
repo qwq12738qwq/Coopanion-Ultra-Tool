@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  backendState, currentOf, downFromStatus, mergeUnavailable, moveBy,
+  backendState, currentOf, downFromStatus, enabledOf, mergeUnavailable, moveBy,
   parseBackendOrder, parseStored, seedState, serialize, setOrder, syncToCatalog,
   DEFAULT_THRESHOLD,
 } from '../console/features/autoselect/state.ts';
@@ -147,6 +147,15 @@ describe('autoselect preview state', () => {
     expect(currentOf(s, 'normal', mergeUnavailable(new Set(NAMES), down))).toBeNull();
     expect(downFromStatus(undefined).size).toBe(0);
     expect(downFromStatus('nope').size).toBe(0);
+  });
+
+  it('reads the master switch from the status snapshot, null for malformed shapes', () => {
+    expect(enabledOf({ enabled: true })).toBe(true);
+    expect(enabledOf({ enabled: false })).toBe(false);
+    expect(enabledOf({})).toBeNull();
+    expect(enabledOf({ enabled: 'yes' })).toBeNull();
+    expect(enabledOf(null)).toBeNull();
+    expect(enabledOf(undefined)).toBeNull();
   });
 
   it('rejects malformed stored data', () => {

@@ -2,7 +2,8 @@
  * 「自动选择」：模型供应商下的二级供应商排序页。普通/开发双模式各自维护供应商优先顺序，
  * 当前使用是当前模式列表第一个可用条目的只读派生徽标（卡片的 is-active 与状态行同源于供应商卡的呈现）。
  * 名单只读消费 `GET /api/providers` 的公开路由（名称/模型/模块标题与 readiness 展示字段），读取失败或为空时
- * 只显示失败/空态说明；顺序与跳过阈值存后端 companion 配置组（`GET`/`POST /api/config`），载入以后端为准，
+ * 只显示失败/空态说明；顺序与跳过阈值存后端 companion 配置组（`GET`/`POST /api/config`），载入以后端为准；
+ * 主开关关时顺序与阈值只保存在后端不起作用，一切按模型供应商页的手动当前端点，
  * 本机 localStorage 原型仅在后端配置为空时作一次性迁移源。失效状态读后端状态面（`/api/status` 的
  * `autoSelect` 字段）：失效集合为 readiness 失效与后端标记失效的并集，原因优先后端的计数/错误/下次探测。
  * 行渲染复用供应商页的 connection-card 卡片类名与结构（见 advanced/features/providers），
@@ -15,8 +16,8 @@ import type { Page, PageContext } from '../../base/page.ts';
 import { pageIntro } from '../../base/ui/page.ts';
 import { cssMs } from 'cortico-world-desktop-pet/web/motion-frames.js';
 import {
-  AUTOSELECT_GROUP, DEV_ORDER_KEY, NORMAL_ORDER_KEY, THRESHOLD_KEY,
-  backendState, currentOf, downFromStatus, mergeUnavailable, moveBy,
+  AUTOSELECT_GROUP, DEV_ORDER_KEY, ENABLED_KEY, NORMAL_ORDER_KEY, THRESHOLD_KEY,
+  backendState, currentOf, downFromStatus, enabledOf, mergeUnavailable, moveBy,
   parseBackendOrder, parseStored, setOrder,
   DEFAULT_THRESHOLD, STORAGE_KEY,
   type AutoMode, type AutoSelectState, type BackendDownInfo,
@@ -31,7 +32,7 @@ const STATUS_POLL_MS = 30_000;
  * page's readiness tone: the entry's readiness state is not 'ready'. An entry without a
  * readiness field counts as available. `failReason` is the readiness reason when present.
  */
-interface ProviderLite { name: string; model: string | null; moduleTitle?: string; failed: boolean; failReason: string | null }
+interface ProviderLite { name: string; model: string | null; moduleTitle?: string; failed: boolean; failReason: string | null; active: boolean }
 
 interface RowRefs {
   el: HTMLElement;
@@ -50,6 +51,11 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
   const storage = doc.defaultView?.localStorage;
   let state: AutoSelectState | null = null;
   let backendDown = new Map<string, BackendDownInfo>();
+  /** 主开关的页面读数：载入取后端配置，轮询与状态面同步；开关写入在途时不被轮询回正。 */
+  let autoEnabled = false;
+  let switchPending = false;
+  /** 各模式后端顺序是否非空（接管与否按它分界；页面显示排列恒为全量，写入后随之更新）。 */
+  const orderLive: Record<AutoMode, boolean> = { normal: false, dev: false };
   const readStored = (): string | null => { try { return storage?.getItem(STORAGE_KEY) ?? null; } catch { return null; } };
   const clearStored = (): void => { try { storage?.removeItem(STORAGE_KEY); } catch { /* Storage may be unavailable. */ } };
 
@@ -73,6 +79,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
   const saveOrder = (): void => {
     if (!state) return;
     const key = state.mode === 'dev' ? DEV_ORDER_KEY : NORMAL_ORDER_KEY;
+    orderLive[state.mode] = state.modes[state.mode].order.length > 0;
     persist({ [key]: state.modes[state.mode].order.join(',') });
   };
   const saveThreshold = (): void => { if (state) persist({ [THRESHOLD_KEY]: state.threshold }); };
@@ -105,8 +112,28 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       paint();
     },
   });
+  // 主开关：乐观更新页面读数并写入后端，失败回正开关与读数并提示一行。
+  const autoSwitch = ui.checkbox(S.enabledLabel, {
+    checked: false,
+    onChange: (on) => {
+      const prev = autoEnabled;
+      autoEnabled = on;
+      paint(false);
+      switchPending = true;
+      void setConfig(AUTOSELECT_GROUP, { [ENABLED_KEY]: on }, { signal })
+        .then(() => { switchPending = false; if (!signal.aborted) notice(null); })
+        .catch((err: unknown) => {
+          switchPending = false;
+          if (signal.aborted) return;
+          autoEnabled = prev;
+          autoSwitch.setChecked(prev);
+          notice(S.backendFailed(errMsg(err)));
+          paint(false);
+        });
+    },
+  });
   const controls = ui.h('div', 'autoselect-controls');
-  controls.append(modes.el, thresholdField, thresholdHint);
+  controls.append(autoSwitch.el, modes.el, thresholdField, thresholdHint);
   intro.append(controls);
 
   const orderSection = ui.section(S.orderTitle(S.modeNormal), S.loading);
@@ -173,11 +200,18 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     const m = st.modes[mode];
     const readinessFailed = new Set([...catalog.values()].filter((p) => p.failed).map((p) => p.name));
     const unavailable = mergeUnavailable(readinessFailed, backendDown);
-    const current = currentOf(st, mode, unavailable);
-    const allUnavailable = m.order.length > 0 && m.order.every((name) => unavailable.has(name));
+    // 当前来源：主开关开且该模式后端顺序非空时由顺序接管（跳过失效并集的第一个）；
+    // 其余情形（关、或开但该模式无顺序）回落模型供应商页的手动当前端点，徽标与状态行都注明手动。
+    const live = autoEnabled && orderLive[mode];
+    const manualCurrent = [...catalog.values()].find((p) => p.active)?.name ?? null;
+    const current = live ? currentOf(st, mode, unavailable) : manualCurrent;
+    const allUnavailable = live && m.order.length > 0 && m.order.every((name) => unavailable.has(name));
     const modeLabel = mode === 'normal' ? S.modeNormal : S.modeDev;
     orderHeading.textContent = S.orderTitle(modeLabel);
-    orderDesc.textContent = current ? S.usingNow(current) : allUnavailable ? S.allUnavailable : catalog.size ? S.emptyList : S.noProviders;
+    orderDesc.textContent = !catalog.size ? S.noProviders
+      : !autoEnabled ? S.closedManual
+        : live ? (current ? S.usingNow(current) : allUnavailable ? S.allUnavailable : S.emptyList)
+          : manualCurrent ? S.fallbackManual(manualCurrent) : S.noProviders;
     if (modes.value !== mode) modes.setValue(mode);
     if (doc.activeElement !== thresholdInput) thresholdInput.value = String(st.threshold);
 
@@ -267,7 +301,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     let list: ProviderLite[] = [];
     let loadError: string | null = null;
     try {
-      const data = await get<{ providers?: Array<{ name?: unknown; model?: unknown; moduleTitle?: unknown; readiness?: unknown }> }>('/api/providers', { signal });
+      const data = await get<{ providers?: Array<{ name?: unknown; model?: unknown; moduleTitle?: unknown; readiness?: unknown; active?: unknown }> }>('/api/providers', { signal });
       list = (data?.providers ?? []).flatMap((p) => {
         if (typeof p?.name !== 'string' || !p.name) return [];
         const readiness = p.readiness && typeof p.readiness === 'object'
@@ -278,6 +312,7 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
           moduleTitle: typeof p.moduleTitle === 'string' ? p.moduleTitle : undefined,
           failed: readiness !== null && typeof readiness.state === 'string' && readiness.state !== 'ready',
           failReason: typeof readiness?.reason === 'string' && readiness.reason ? readiness.reason : null,
+          active: p.active === true,
         }];
       });
     } catch (err) {
@@ -288,17 +323,23 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     const names = list.map((p) => p.name);
 
     // 顺序与阈值以后端 companion 配置为准；读取失败时按空配置显示名单原序并提示一行。
-    let values: { normalOrder?: unknown; devOrder?: unknown; threshold?: unknown } | null = null;
+    let values: { enabled?: unknown; normalOrder?: unknown; devOrder?: unknown; threshold?: unknown } | null = null;
     let configError: string | null = null;
     try {
       const data = await get<{ groups?: Array<{ group?: { id?: unknown }; values?: Record<string, unknown> }> }>('/api/config', { signal });
       const entry = data?.groups?.find((g) => g.group?.id === AUTOSELECT_GROUP);
       const v = entry?.values ?? {};
-      values = { normalOrder: v[NORMAL_ORDER_KEY], devOrder: v[DEV_ORDER_KEY], threshold: v[THRESHOLD_KEY] };
+      values = { enabled: v[ENABLED_KEY], normalOrder: v[NORMAL_ORDER_KEY], devOrder: v[DEV_ORDER_KEY], threshold: v[THRESHOLD_KEY] };
     } catch (err) {
       configError = errMsg(err);
     }
     if (signal.aborted) return;
+    if (values) {
+      autoEnabled = values.enabled === true;
+      autoSwitch.setChecked(autoEnabled);
+      orderLive.normal = parseBackendOrder(values.normalOrder).length > 0;
+      orderLive.dev = parseBackendOrder(values.devOrder).length > 0;
+    }
 
     // 一次性迁移：后端两条顺序皆空且本机原型有存档时，把原型顺序与阈值写入后端一次，
     // 成功后删除本地存档；之后一律以后端为准。后端非空（哪怕只配了一条）不再看本地存档。
@@ -316,6 +357,8 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
           [THRESHOLD_KEY]: prototype.threshold,
         }, { signal });
         clearStored();
+        orderLive.normal = prototype.modes.normal.order.length > 0;
+        orderLive.dev = prototype.modes.dev.order.length > 0;
       } catch (err) {
         if (!signal.aborted) notice(S.backendFailed(errMsg(err)));
       }
@@ -330,9 +373,14 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     // 后端失效状态：挂载读一次，页面打开期间每 STATUS_POLL_MS 刷新一次；读失败保留上一份读数。
     const refreshStatus = async (): Promise<void> => {
       try {
-        const data = await get<{ autoSelect?: { providers?: unknown } }>('/api/status', { signal });
+        const data = await get<{ autoSelect?: unknown }>('/api/status', { signal });
         if (signal.aborted) return;
-        backendDown = downFromStatus(data?.autoSelect?.providers);
+        backendDown = downFromStatus((data?.autoSelect as { providers?: unknown } | undefined)?.providers);
+        const en = enabledOf(data?.autoSelect);
+        if (en !== null && !switchPending && en !== autoEnabled) {
+          autoEnabled = en;
+          autoSwitch.setChecked(en);
+        }
         paint(false);
       } catch { /* keep the last reading; the next poll retries */ }
     };

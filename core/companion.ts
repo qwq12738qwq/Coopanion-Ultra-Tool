@@ -84,7 +84,7 @@ import type { CorminiConfig } from '../vendor/cortico/bots/cormini/index.ts';
 import { crashFields, describeEndpoint, publicExtensionName, Telemetry, type Counter } from './telemetry.ts';
 import { AUTO_UPDATE_DEFAULT, autoUpdateProperties, watchAutoUpdate, type UpdateConfig } from './update-settings.ts';
 import {
-  AUTOSELECT_DEFAULT_PROBE_SEC, AUTOSELECT_DEV_ORDER_KEY, AUTOSELECT_NORMAL_ORDER_KEY,
+  AUTOSELECT_DEFAULT_PROBE_SEC, AUTOSELECT_DEV_ORDER_KEY, AUTOSELECT_ENABLED_KEY, AUTOSELECT_NORMAL_ORDER_KEY,
   AUTOSELECT_PROBE_SEC_KEY, AUTOSELECT_THRESHOLD_KEY, installAutoSelect, type AutoSelectHandle,
 } from './autoselect.ts';
 
@@ -149,6 +149,7 @@ function companionGroup(language: Language): ConfigGroup {
         language: { type: 'string', title: s.language.title, description: s.language.description, enum: [...LANGUAGES], 'x-options': LANGUAGE_OPTIONS, 'x-hot': true },
         [TELEMETRY_KEY]: { type: 'boolean', title: s.telemetry.title, description: s.telemetry.description },
         [CONTEXT_RING_KEY]: { type: 'boolean', title: s.contextRing.title, description: s.contextRing.description, 'x-hot': true },
+        [AUTOSELECT_ENABLED_KEY]: { type: 'boolean', title: s.autoSelectEnabled.title, description: s.autoSelectEnabled.description, 'x-hot': true },
         [AUTOSELECT_NORMAL_ORDER_KEY]: { type: 'string', title: s.autoSelectNormalOrder.title, description: s.autoSelectNormalOrder.description, 'x-hot': true },
         [AUTOSELECT_DEV_ORDER_KEY]: { type: 'string', title: s.autoSelectDevOrder.title, description: s.autoSelectDevOrder.description, 'x-hot': true },
         [AUTOSELECT_THRESHOLD_KEY]: { type: 'integer', title: s.autoSelectThreshold.title, description: s.autoSelectThreshold.description, minimum: 1, 'x-hot': true },
@@ -554,6 +555,7 @@ export async function main(): Promise<void> {
       context: { ...base.definition.defaults().context, maxTokens: 128_000, keepRatio: 0.25 },
       companion: {
         telemetry: true, contextRing: false, autoUpdate: AUTO_UPDATE_DEFAULT,
+        autoSelectEnabled: false,
         autoSelectNormalOrder: '', autoSelectDevOrder: '', autoSelectThreshold: 3,
         autoSelectProbeSec: AUTOSELECT_DEFAULT_PROBE_SEC,
       },

@@ -80,6 +80,16 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
   state.providers.sort((a, b) => Number(b.name === state.active) - Number(a.name === state.active));
   const modules = await get<Module[]>('/api/provider-modules', opts);
   if (ctx.signal.aborted) return;
+  // 自动选择主开关走状态面读数（与自动选择页同一来源）：开时手动切换按钮置灰并说明改去自动选择页调整。
+  let autoSelectEnabled = false;
+  const readAutoSelectEnabled = async (): Promise<void> => {
+    try {
+      const data = await get<{ autoSelect?: { enabled?: unknown } }>('/api/status', opts);
+      if (!ctx.signal.aborted) autoSelectEnabled = data?.autoSelect?.enabled === true;
+    } catch { /* keep the previous reading */ }
+  };
+  await readAutoSelectEnabled();
+  if (ctx.signal.aborted) return;
   const problem = actionProblem(ui, root.ownerDocument, ctx.signal);
   const drafts = providerDrafts(root.ownerDocument.defaultView!.localStorage, state.scope);
   let selected = '';
@@ -176,6 +186,9 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
       node.secondary.textContent = notes.join(' · ');
       node.secondary.dataset.tone = (active || running.length) && readiness !== 'ready' ? 'error' : 'draft';
       node.activate.parentElement!.hidden = active || identity === NEW_DRAFT_ID || readiness !== 'ready' || running.length > 0;
+      node.activate.disabled = autoSelectEnabled;
+      node.activate.title = autoSelectEnabled ? S.autoSelectOn : S.activate;
+      node.activate.setAttribute('aria-label', autoSelectEnabled ? S.autoSelectOn : S.activate);
       if (identity === NEW_DRAFT_ID) rows.delete(identity); else rows.set(identity, item as Connection);
     }
   }
@@ -214,7 +227,7 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
     await refresh();
     if (selected === identity) await select(fallback(), true);
   }
-  async function refresh() { state = await get<HubState>('/api/providers', opts); if (ctx.signal.aborted) return; refreshError.replaceChildren(); paint(); }
+  async function refresh() { state = await get<HubState>('/api/providers', opts); if (ctx.signal.aborted) return; await readAutoSelectEnabled(); if (ctx.signal.aborted) return; refreshError.replaceChildren(); paint(); }
   async function select(identity: string, force = false): Promise<void> {
     if (!force && identity === selected) return;
     const scrollTop = identity === selected ? detailRoot.scrollTop : 0;

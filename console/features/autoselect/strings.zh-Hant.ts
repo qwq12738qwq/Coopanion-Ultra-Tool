@@ -20,6 +20,9 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `供應商清單讀取失敗：${msg}`,
   backendFailed: (msg: string) => `後端配置同步失敗：${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `後端標記失效：連續失敗 ${failures} 次${error ? `，${error}` : ''}${nextProbe ? `，${nextProbe} 再探測` : ''}`,
-  footnote: (key: string) => `順序與次數保存在後端配置，按目前模式順序生效：目前使用第一個可用供應商，連續失敗達到次數時順延到下一個；失效供應商每小時探測一次，恢復後回到原來的位置。本機舊原型（localStorage 鍵：${key}）只在後端配置為空時一次性遷移，之後不再讀取。`,
+  enabledLabel: '啟用自動選擇',
+  closedManual: '已關閉：按模型供應商頁的手動切換',
+  fallbackManual: (name: string) => `目前使用（手動回落）：${name}`,
+  footnote: (key: string) => `順序與次數保存在後端配置，按目前模式順序生效：目前使用第一個可用供應商，連續失敗達到次數時順延到下一個；失效供應商每小時探測一次，恢復後回到原來的位置。頂部開關關閉時，順序與次數只保存在後端不起作用，一切按模型供應商頁的手動切換。本機舊原型（localStorage 鍵：${key}）只在後端配置為空時一次性遷移，之後不再讀取。`,
   loading: '載入中…',
 };

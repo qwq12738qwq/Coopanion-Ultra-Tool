@@ -13,6 +13,7 @@ const ko: Translation<CoreText> = {
     autoSelectDevOrder: { title: '제공자 우선순위 (개발 모드)', description: '쉼표로 구분한 제공자 이름 목록으로, 앞쪽이 우선합니다. 같은 제공자가 연속 실패하면 다음 제공자로 바뀌며, 비워 두면 자동 선택이 꺼지고 수동으로 선택한 모델이 계속 사용됩니다.' },
     autoSelectThreshold: { title: '연속 실패 임계값', description: '같은 제공자가 이 횟수만큼 연속 실패하면 사용할 수 없음으로 표시되고 다음 제공자로 넘어갑니다. 기본값은 3입니다.' },
     autoSelectProbeSec: { title: '사용 불가 제공자 탐지 간격(초)', description: '사용 불가 제공자는 이 간격으로 연결 테스트를 다시 받으며, 통과하면 횟수가 초기화되고 원래 자리로 돌아갑니다. 기본값은 3600(1시간)입니다.' },
+    autoSelectEnabled: { title: '자동 선택 사용', description: '켜면 「자동 선택」페이지의 우선순위로 제공자가 선택되고 모델 연결 페이지의 수동 전환은 비활성화됩니다. 끄면 수동으로 선택한 모델을 그대로 사용하며 순서와 임계값은 그대로 두되 적용되지 않습니다. 기본값은 꺼짐입니다.' },
     roundsSoft: { title: '마무리 알림', suffix: '회', description: '한 번 깨어난 동안 모델 요청이 이만큼 쌓이면 Coo에게 하던 일을 마치고 턴을 끝내라고 알립니다.' },
     roundsHard: { title: '한 번 깨어날 때 요청 한도', suffix: '회', description: '한 번 깨어난 동안 보낼 수 있는 최대 모델 요청 수이며, 도달하면 턴이 끝납니다.' },
   },

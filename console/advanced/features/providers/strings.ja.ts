@@ -5,7 +5,7 @@ export const S: Partial<typeof en> = {
   pageTitle: 'モデル接続', navLabel: 'モデル接続', navGroup: 'Core', create: '+ 新しい接続インスタンス', newName: '名前のないインスタンス',
   createHint: 'インスタンスとは、プロバイダー設定の 1 セットをカードとして保存したものです。',
   empty: 'モデル接続はまだありません', emptyHint: 'モデル接続を追加すると推論できるようになります。',
-  activate: '現在の接続に設定', active: '現在のモデル', missing: '現在のモデル接続が存在しません。設定での参照：',
+  activate: '現在の接続に設定', autoSelectOn: '自動選択が有効です。「自動選択」ページで順序を調整してください', active: '現在のモデル', missing: '現在のモデル接続が存在しません。設定での参照：',
   inUse: (names: string) => `使用中：${names}`, selectedBy: (names: string) => `${names} が選択中（未実行）`,
   names: (list: string[]) => list.join('、'),
   readiness: { ready: '接続可能', 'needs-setup': '設定が必要', 'runtime-unavailable': '実行環境が未準備', invalid: '設定エラー', 'module-missing': 'モジュールを利用できません', draft: '下書き' },

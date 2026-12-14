@@ -18,6 +18,7 @@ const en: CoreText = {
     autoSelectDevOrder: { title: 'Provider priority order (developer mode)', description: 'Provider names separated by commas, earlier names first. When a provider fails this many times in a row, the next one is used; leave empty to turn automatic selection off and keep the manually chosen model.' },
     autoSelectThreshold: { title: 'Consecutive failure threshold', description: 'After this many consecutive failures a provider is marked unavailable and the next available one takes over. Default 3.' },
     autoSelectProbeSec: { title: 'Unavailable probe interval (seconds)', description: 'An unavailable provider is retested with the connection test at this interval; once it passes, its count resets and it returns to its place. Default 3600 (1 hour).' },
+    autoSelectEnabled: { title: 'Enable automatic selection', description: 'When on, providers are chosen by the priority order on the Auto-select page and manual switching on the Model connections page is disabled. When off, the manually chosen model is used and the order and threshold are kept but inactive. Default off.' },
     roundsSoft: { title: 'Wrap-up reminder', suffix: 'requests', description: 'After this many model requests in one wake-up, Coo is reminded to finish the current task and end the turn.' },
     roundsHard: { title: 'Requests per wake-up', suffix: 'requests', description: 'The most model requests in one wake-up; the turn ends when it is reached.' },
   },

@@ -13,6 +13,7 @@ const zhHant: Translation<CoreText> = {
     autoSelectDevOrder: { title: '供應商優先序（開發模式）', description: '逗號分隔的供應商名列表，前面的優先。同一個供應商連續失敗達到閾值時改用下一個；留空則關閉自動選擇，繼續手動選擇的目前模型。' },
     autoSelectThreshold: { title: '連續失敗閾值', description: '同一個供應商連續失敗達到這個次數就標記失效，改用下一個未失效的供應商。缺省 3。' },
     autoSelectProbeSec: { title: '失效探測間隔（秒）', description: '失效的供應商每隔這麼久用連線測試探測一次，恢復後計數清零並回到原來的位置。缺省 3600（1 小時）。' },
+    autoSelectEnabled: { title: '啟用自動選擇', description: '開啟後按「自動選擇」頁的優先順序選用供應商，模型供應商頁的手動切換停用；關閉時完全按手動選擇的目前模型，順序與閾值保留不動。缺省關閉。' },
     roundsSoft: { title: '收尾提醒', suffix: '次', description: '單次喚醒請求模型達到此次數時，提醒 Coo 完成目前任務後結束本輪。' },
     roundsHard: { title: '單次喚醒上限', suffix: '次', description: '單次喚醒最多請求模型的次數，達到後結束本輪。' },
   },

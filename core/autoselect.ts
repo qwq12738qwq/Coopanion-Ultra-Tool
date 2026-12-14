@@ -8,9 +8,9 @@
  * 端点快照的 spec 只对轮开始时的端点成立，换供应商必须连同 spec 一起换。fork 经 `llm.bind()`
  * 捕获的客户端同样走选择器（`bind` 一并包上），分类与失效标记与主循环共用同一份状态。
  *
- * 配置在 companion 配置组：两条模式顺序为逗号分隔的供应商名串（配置通道只写标量与二元组，
- * 列表以逗号串存，如桌宠的 `hoverButtons`），阈值与探测间隔为整数；顺序为空即关闭自动选择，
- * 直通 Core 原路由。供应商条目的 spec/options 不参与读写。
+ * 配置在 companion 配置组：主开关 `autoSelectEnabled`（缺省关，关时完全直通手动当前端点，
+ * 顺序与阈值保留不动不起作用），两条模式顺序为逗号分隔的供应商名串（配置通道只写标量与二元组，
+ * 列表以逗号串存，如桌宠的 `hoverButtons`），阈值与探测间隔为整数。供应商条目的 spec/options 不参与读写。
  *
  * 复探走现成的连接测试路由（`POST /api/providers/:name/test`，经 provider-coo 的 `testEndpoint`
  * 原样调用回环端点）：进程内定时器只探失效中的供应商，探测成功由选择器清计数与失效标记。
@@ -25,7 +25,9 @@ import {
   testEndpoint, type AutoSelectConfig, type AutoSelectSnapshot, type WebUiCall,
 } from 'cortico-provider-coo';
 
-/** 普通模式的供应商优先序配置键（逗号分隔的供应商名串，空即关闭）。 */
+/** 主开关配置键：关时完全按手动当前端点（缺省 false），开且顺序非空时自动选择接管优先级。 */
+export const AUTOSELECT_ENABLED_KEY = 'companion.autoSelectEnabled';
+/** 普通模式的供应商优先序配置键（逗号分隔的供应商名串，空即该模式回落手动当前端点）。 */
 export const AUTOSELECT_NORMAL_ORDER_KEY = 'companion.autoSelectNormalOrder';
 /** 开发模式的供应商优先序配置键（逗号分隔的供应商名串，空即关闭）。 */
 export const AUTOSELECT_DEV_ORDER_KEY = 'companion.autoSelectDevOrder';
@@ -45,6 +47,7 @@ const intOr = (raw: unknown, fallback: number): number => {
 export function readAutoSelectConfig(config: CoreConfig): AutoSelectConfig {
   const root = config as unknown as Record<string, unknown>;
   return {
+    enabled: getByPath(root, AUTOSELECT_ENABLED_KEY) === true,
     normalOrder: parseAutoSelectOrder(getByPath(root, AUTOSELECT_NORMAL_ORDER_KEY)),
     devOrder: parseAutoSelectOrder(getByPath(root, AUTOSELECT_DEV_ORDER_KEY)),
     threshold: intOr(getByPath(root, AUTOSELECT_THRESHOLD_KEY), AUTOSELECT_DEFAULT_THRESHOLD),
@@ -108,6 +111,7 @@ export function installAutoSelect(
       const result = await testEndpoint(call, name);
       return { ok: result.ok, why: result.why };
     },
+    activeName: () => config.activeProvider || null,
     warn: (message, err) => log.warn(message, err === undefined ? {} : { err }),
   });
   llm.respond = (request, options) => selector.respond(request, options);
