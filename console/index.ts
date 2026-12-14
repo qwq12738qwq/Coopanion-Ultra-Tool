@@ -39,7 +39,6 @@ import { coreFeature } from './advanced/features/core/index.ts';
 import { providersFeature } from './advanced/features/providers/index.ts';
 import { traceFeature } from './advanced/features/trace.ts';
 import { worldsFeature } from './advanced/features/worlds/index.ts';
-import { autoselectPage } from './features/autoselect/index.ts';
 import { chatPage } from './features/chat/index.ts';
 import { usagePage } from './features/cost/index.ts';
 import { dressPage } from './features/dress/index.ts';
@@ -79,8 +78,6 @@ export const ENTRIES: readonly Entry[] = [
   fromFeature(promptsFeature, 'primary', true), fromPage(usagePage), fromPage(chatPage),
   // 模型供应商 keeps the providers page's own name
   fromFeature(providersFeature, 'integrations'),
-  // 自动选择 is a second-level entry under 模型供应商 in the rail (see renderNav's modules list), advanced mode like it
-  { route: autoselectPage.route, label: autoselectPage.label, icon: autoselectPage.icon, basic: false, group: 'integrations', page: autoselectPage },
   fromFeature(traceFeature, 'diagnostics'), fromFeature(coreFeature, 'diagnostics'),
   fromFeature(worldsFeature, 'world-root', true),
 ];
@@ -149,12 +146,10 @@ export function boot(doc: Document = document): Disposable {
       label: p.label || p.id, ...(icon ? { icon } : {}), segments: [PROVIDER_ROUTE, p.id], basic: kind === 'world', pageId: p.id, lamps: p.lamps ?? [],
     }));
     const of = (group: Entry['group']) => entries.filter((e) => e.group === group).map(item);
-    const integrations = entries.filter((e) => e.group === 'integrations');
     const groups: NavGroup[] = [
       { kind: 'primary', label: '', items: of('primary') },
       { kind: 'world-tree', label: R.groupWorlds, items: of('world-root'), modules: pages('world') },
-      // 自动选择 rides in the modules list: the rail's indented second level, directly under 模型供应商
-      { kind: 'framework', label: L.integrations, items: integrations.filter((e) => e.route !== autoselectPage.route).map(item), modules: integrations.filter((e) => e.route === autoselectPage.route).map(item) },
+      { kind: 'framework', label: L.integrations, items: of('integrations') },
       { kind: 'persona', label: L.personaMemory, items: [...pages('persona', 'bot'), ...pages('memory', 'folder-open')] },
       { kind: 'framework', label: L.diagnostics, items: of('diagnostics') },
     ];
@@ -228,6 +223,8 @@ export function boot(doc: Document = document): Disposable {
     if (head === 'extensions' && (mode === 'advanced' || route.segments[1] !== 'provider')) {
       router.replace([route.segments[1] === 'provider' ? 'providers' : 'world'], { view: 'market' }); return;
     }
+    // 自动选择 moved into 模型供应商 as its ?view=autoselect tab; old bookmarks land there
+    if (head === 'autoselect') { router.replace(['providers'], { view: 'autoselect' }); return; }
     const entry = ENTRIES.find((e) => e.route === head);
     // an empty route, and in the normal mode a page it does not list, open 开始 without a history entry
     const worldPage = head === PROVIDER_ROUTE && host.pages.some((page) => page.id === route.segments[1] && page.kind === 'world');

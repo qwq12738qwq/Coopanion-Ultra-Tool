@@ -12,6 +12,7 @@ import { S } from './strings.ts';
 import { connectionPath, type HubState, type Connection, type Module, type Detail, type Editing } from './types.ts';
 import { mountDetail, type DetailController } from './detail.ts';
 import { signOutBeforeDelete } from '../../../features/chatgpt/index.ts';
+import { mountAutoSelect } from '../../../features/autoselect/index.ts';
 import { CHATGPT_MODULE } from 'cortico-provider-coo/src/vendors.ts';
 import { dragList, moveGap, settledBox } from '../../../base/drag.ts';
 import { measureReflow, slideFrom } from '../../../base/motion.ts';
@@ -23,29 +24,34 @@ export function mountProviders(ctx: FeatureContext): void {
   const intro = pageIntro(ui, S.pageTitle);
   const settings = ui.h('div', 'provider-settings');
   const market = ui.h('div', 'provider-market');
-  const panes = { settings, market };
+  const autoselect = ui.h('div', 'provider-autoselect');
+  const panes = { settings, market, autoselect };
   const started = new Set<string>();
   let catalog: ExtensionController | undefined;
-  let current: 'settings' | 'market' | undefined;
+  let current: 'settings' | 'market' | 'autoselect' | undefined;
   const tabs = pageTabs(root.ownerDocument, signal, [
     { value: 'settings', label: S.settingsTab },
     ...(ctx.capabilities.extensions ? [{ value: 'market', label: S.marketTab }] : []),
-  ], { onSelect: value => router.navigate(router.route.segments, value === 'market' ? { view: 'market' } : undefined) });
+    { value: 'autoselect', label: S.autoSelectTab },
+  ], { onSelect: value => router.navigate(router.route.segments, value === 'market' ? { view: 'market' } : value === 'autoselect' ? { view: 'autoselect' } : undefined) });
   intro.append(tabs.el);
-  root.append(intro, settings, market);
+  root.append(intro, settings, market, autoselect);
   const show = () => {
     if (signal.aborted || router.route.segments[0] !== 'providers') return;
-    const next = router.route.query.view === 'market' && ctx.capabilities.extensions ? 'market' : 'settings';
+    const next = router.route.query.view === 'market' && ctx.capabilities.extensions ? 'market'
+      : router.route.query.view === 'autoselect' ? 'autoselect' : 'settings';
     if (current === next) return;
     current = next;
     settings.hidden = next !== 'settings';
     market.hidden = next !== 'market';
+    autoselect.hidden = next !== 'autoselect';
     tabs.setValue(next);
     if (next === 'market') catalog?.activate();
     if (started.has(next)) return;
     started.add(next);
     const child = { ...ctx, root: panes[next], route: router.route };
     if (next === 'market') catalog = mountExtensionContent(child, 'provider');
+    else if (next === 'autoselect') mountAutoSelect(child);
     else {
       const load = async (): Promise<void> => {
         settings.replaceChildren();

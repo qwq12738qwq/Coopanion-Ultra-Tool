@@ -920,7 +920,10 @@ describe('provider page tabs', () => {
     stub();
     const { ctx, root } = await openProviders({});
     await navigate(ctx, 'market');
-    expect(root.querySelectorAll('.pagetab')).toHaveLength(1);
+    // without the extensions capability the market tab is gone; settings and auto-select remain
+    const tabs = root.querySelectorAll('.pagetab');
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1].textContent).toBe(providerStrings.autoSelectTab);
     expect(root.querySelector('.provider-settings').hidden).toBe(false);
     expect(calls.some(call => call.url.startsWith('/api/extensions'))).toBe(false);
   });

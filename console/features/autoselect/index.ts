@@ -4,7 +4,7 @@
  * 名单只读消费 `GET /api/providers` 的公开路由（仅名称/模型/模块标题等展示字段），读取失败或为空时
  * 只显示失败/空态说明；顺序、当前模式与计划阈值仅存本机 localStorage，未接后端，不改变供应商配置。
  * 行渲染复用供应商页的 connection-card 卡片类名与结构（见 advanced/features/providers），
- * 专有控件（手柄、上下移、移除、页签、阈值）只加 autoselect.css 的最小规则。
+ * 专有控件（手柄、上下移、页签、阈值）只加 autoselect.css 的最小规则。
  */
 import { get } from '../../base/api.ts';
 import { dragList, moveGap, settledBox } from '../../base/drag.ts';
@@ -13,7 +13,7 @@ import type { Page, PageContext } from '../../base/page.ts';
 import { pageIntro } from '../../base/ui/page.ts';
 import { cssMs } from 'cortico-world-desktop-pet/web/motion-frames.js';
 import {
-  addTo, currentOf, moveBy, parseStored, removeFrom, seedState, serialize, setOrder,
+  currentOf, moveBy, parseStored, seedState, serialize, setOrder,
   DEFAULT_THRESHOLD, STORAGE_KEY,
   type AutoMode, type AutoSelectState,
 } from './state.ts';
@@ -32,7 +32,7 @@ interface RowRefs {
   down: HTMLButtonElement;
 }
 
-export function mountAutoSelect(ctx: PageContext): void {
+export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>): void {
   const { ui, root, signal } = ctx;
   const doc = root.ownerDocument;
   const storage = doc.defaultView?.localStorage;
@@ -83,12 +83,9 @@ export function mountAutoSelect(ctx: PageContext): void {
   const emptyEl = ui.placeholder(S.loading);
   listEl.append(emptyEl);
 
-  const notJoinedSection = ui.section(S.notJoinedTitle, S.notJoinedHint);
-  const notJoinedEl = ui.h('div', 'connection-cards');
-
   const foot = ui.h('p', 'muted autoselect-foot', S.footnote(STORAGE_KEY));
 
-  root.append(intro, noticeLine, orderSection, listEl, notJoinedSection, notJoinedEl, foot);
+  root.append(intro, noticeLine, orderSection, listEl, foot);
 
   const rows = new Map<string, RowRefs>();
   const rowEls = (): HTMLElement[] =>
@@ -122,10 +119,8 @@ export function mountAutoSelect(ctx: PageContext): void {
     const down = ui.button('↓', { size: 'sm', onClick: () => { if (!state) return; moveBy(state, state.mode, name, 1); save(); paint(); } });
     down.setAttribute('aria-label', S.moveDown);
     down.title = S.moveDown;
-    const remove = ui.button(S.remove, { size: 'sm', onClick: () => { if (!state) return; removeFrom(state, state.mode, name); save(); paint(); } });
-    remove.title = S.removeTitle;
     const actions = ui.h('div', 'autoselect-actions');
-    actions.append(up, down, remove);
+    actions.append(up, down);
     el.append(title, facts, status, actions);
     return { el, nameText, kindValue, modelValue, status, up, down };
   }
@@ -138,7 +133,7 @@ export function mountAutoSelect(ctx: PageContext): void {
     const current = currentOf(st, mode);
     const modeLabel = mode === 'normal' ? S.modeNormal : S.modeDev;
     orderHeading.textContent = S.orderTitle(modeLabel);
-    orderDesc.textContent = current ? S.usingNow(current) : S.emptyList;
+    orderDesc.textContent = current ? S.usingNow(current) : catalog.size ? S.emptyList : S.noProviders;
     if (modes.value !== mode) modes.setValue(mode);
     if (doc.activeElement !== thresholdInput) thresholdInput.value = String(st.threshold);
 
@@ -164,33 +159,6 @@ export function mountAutoSelect(ctx: PageContext): void {
     if (!m.order.length) {
       emptyEl.textContent = catalog.size ? S.emptyList : S.noProviders;
       listEl.append(emptyEl);
-    }
-
-    const notJoined = [...catalog.keys()].filter((name) => !wanted.has(name));
-    notJoinedEl.replaceChildren();
-    if (!catalog.size) {
-      notJoinedEl.append(ui.placeholder(S.noProviders));
-    } else if (!notJoined.length) {
-      notJoinedEl.append(ui.placeholder(S.allJoined));
-    } else {
-      for (const name of notJoined) {
-        const entry = catalog.get(name);
-        const el = ui.h('article', 'connection-card');
-        const title = ui.h('div', 'connection-name', name);
-        title.title = name;
-        const facts = ui.h('div', 'connection-facts');
-        fact(facts, 'kind', 'kind').textContent = entry?.moduleTitle ?? '—';
-        fact(facts, 'model', 'model').textContent = entry?.model ?? '—';
-        const status = ui.h('div', 'connection-status');
-        const add = ui.button(S.add, {
-          size: 'sm',
-          onClick: () => { if (!state) return; addTo(state, state.mode, name); save(); paint(); },
-        });
-        const actions = ui.h('div', 'autoselect-actions');
-        actions.append(add);
-        el.append(title, facts, status, actions);
-        notJoinedEl.append(el);
-      }
     }
     reflow?.play();
   }

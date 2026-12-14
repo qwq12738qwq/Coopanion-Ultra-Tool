@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addTo, currentOf, moveBy, parseStored, pruneToCatalog, removeFrom, seedState, serialize, setOrder,
+  currentOf, moveBy, parseStored, seedState, serialize, setOrder, syncToCatalog,
 } from '../console/features/autoselect/state.ts';
 
 const NAMES = ['a', 'b', 'c'];
 
 describe('autoselect preview state', () => {
-  it('seeds both modes with the catalog order and makes the first entry current', () => {
+  it('seeds both modes with the full catalog order and makes the first entry current', () => {
     const s = seedState(NAMES);
     expect(s.threshold).toBe(3);
     expect(s.mode).toBe('normal');
+    expect(s.modes.normal.order).toEqual(NAMES);
+    expect(s.modes.dev.order).toEqual(NAMES);
     expect(currentOf(s, 'normal')).toBe('a');
     expect(currentOf(s, 'dev')).toBe('a');
     expect(currentOf(seedState([]), 'normal')).toBeNull();
@@ -19,7 +21,7 @@ describe('autoselect preview state', () => {
     const s = seedState(NAMES);
     moveBy(s, 'normal', 'a', 1);
     expect(s.modes.normal.order).toEqual(['b', 'a', 'c']);
-    expect(s.modes.dev.order).toEqual(['a', 'b', 'c']);
+    expect(s.modes.dev.order).toEqual(NAMES);
     expect(currentOf(s, 'normal')).toBe('b');
     expect(currentOf(s, 'dev')).toBe('a');
   });
@@ -36,23 +38,23 @@ describe('autoselect preview state', () => {
     expect(s.modes.normal.order).toEqual(['a', 'c', 'b']);
   });
 
-  it('setOrder keeps only listed names, deduplicated, in the given order', () => {
+  it('setOrder applies the given permutation and keeps every entry', () => {
     const s = seedState(NAMES);
     setOrder(s, 'normal', ['c', 'a', 'c', 'zzz']);
-    expect(s.modes.normal.order).toEqual(['c', 'a']);
+    expect(s.modes.normal.order).toEqual(['c', 'a', 'b']);
     expect(currentOf(s, 'normal')).toBe('c');
+    setOrder(s, 'normal', ['b', 'c', 'a']);
+    expect(s.modes.normal.order).toEqual(['b', 'c', 'a']);
   });
 
-  it('add appends at the tail and remove drops the entry from the sequence only', () => {
-    const s = seedState([]);
-    addTo(s, 'normal', 'a');
-    addTo(s, 'normal', 'b');
-    addTo(s, 'normal', 'a');
-    expect(s.modes.normal.order).toEqual(['a', 'b']);
-    removeFrom(s, 'normal', 'a');
-    expect(s.modes.normal.order).toEqual(['b']);
-    expect(currentOf(s, 'normal')).toBe('b');
-    removeFrom(s, 'normal', 'b');
+  it('syncToCatalog prunes unknown names and appends missing ones in catalog order', () => {
+    const s = seedState(NAMES);
+    setOrder(s, 'normal', ['c', 'a', 'b']);
+    syncToCatalog(s, ['a', 'b', 'd']);
+    expect(s.modes.normal.order).toEqual(['a', 'b', 'd']);
+    expect(s.modes.dev.order).toEqual(['a', 'b', 'd']);
+    syncToCatalog(s, []);
+    expect(s.modes.normal.order).toEqual([]);
     expect(currentOf(s, 'normal')).toBeNull();
   });
 
@@ -66,21 +68,15 @@ describe('autoselect preview state', () => {
     expect(parseStored(frac, NAMES)?.threshold).toBe(3);
   });
 
-  it('round-trips through serialization and prunes names outside the catalog', () => {
+  it('round-trips through serialization', () => {
     const s = seedState(NAMES);
     setOrder(s, 'dev', ['c', 'b', 'a']);
     s.mode = 'dev';
-    const back = parseStored(serialize(s), NAMES);
-    expect(back).toEqual(s);
-    expect(parseStored(serialize(s), ['b'])?.modes.dev.order).toEqual(['b']);
-    const pruned = seedState(NAMES);
-    pruneToCatalog(pruned, ['a']);
-    expect(pruned.modes.normal.order).toEqual(['a']);
-    expect(pruned.modes.dev.order).toEqual(['a']);
+    expect(parseStored(serialize(s), NAMES)).toEqual(s);
   });
 
-  it('ignores extra fields from the earlier simulated storage format instead of failing', () => {
-    const legacy = JSON.stringify({
+  it('completes partial stored orders from the earlier not-added format instead of failing', () => {
+    const partial = JSON.stringify({
       mode: 'normal',
       threshold: 4,
       nextProbeAt: 9999999999999,
@@ -89,11 +85,10 @@ describe('autoselect preview state', () => {
         dev: { order: ['a'], failures: {}, cooldownUntil: {} },
       },
     });
-    const parsed = parseStored(legacy, NAMES);
-    expect(parsed).toEqual({
+    expect(parseStored(partial, NAMES)).toEqual({
       mode: 'normal',
       threshold: 4,
-      modes: { normal: { order: ['b', 'a'] }, dev: { order: ['a'] } },
+      modes: { normal: { order: ['b', 'a', 'c'] }, dev: { order: ['a', 'b', 'c'] } },
     });
   });
 

@@ -1,7 +1,9 @@
 /**
- * 自动选择原型（真实供应商排序预览）的状态：普通/开发双模式各自一份供应商优先顺序，
- * 加全局一份计划阈值与当前模式。当前使用是派生量——当前模式列表的第一项。
- * 状态只存 localStorage（`STORAGE_KEY`，键名沿用先前模拟版，旧存档中已移除的字段在载入时忽略），
+ * 自动选择原型（真实供应商排序预览）的状态：普通/开发双模式各自一份全量供应商优先顺序
+ * （order 恒为当前名单的一个排列），加全局一份计划阈值与当前模式。
+ * 当前使用是派生量——当前模式列表的第一项。
+ * 状态只存 localStorage（`STORAGE_KEY`，键名沿用先前模拟版，旧存档中已移除的字段在载入时忽略，
+ * 未加入形态的旧顺序在载入时按名单顺序补齐到尾部），
  * 不写任何供应商配置；连续失败顺延与探测恢复在后端接入后才生效。
  */
 
@@ -48,30 +50,21 @@ export function moveBy(state: AutoSelectState, mode: AutoMode, name: string, del
   [order[i], order[j]] = [order[j], order[i]];
 }
 
-/** 加入当前模式列表尾部；已在列则无操作。 */
-export function addTo(state: AutoSelectState, mode: AutoMode, name: string): void {
-  const m = state.modes[mode];
-  if (!m.order.includes(name)) m.order.push(name);
-}
-
-/** 移出自动选择序列；不触及供应商本身。 */
-export function removeFrom(state: AutoSelectState, mode: AutoMode, name: string): void {
-  const m = state.modes[mode];
-  m.order = m.order.filter((n) => n !== name);
-}
-
-/** 拖动松手后的新顺序：以当前在列条目为准去重，丢弃名单外的名字。 */
+/** 拖动松手后的新顺序：按给定顺序排列当前条目（去重、丢弃名单外的名字），未提到的条目按原序补到尾部。 */
 export function setOrder(state: AutoSelectState, mode: AutoMode, names: readonly string[]): void {
   const m = state.modes[mode];
   const seen = new Set<string>();
-  m.order = names.filter((n) => m.order.includes(n) && !seen.has(n) && seen.add(n));
+  const picked = names.filter((n) => m.order.includes(n) && !seen.has(n) && seen.add(n));
+  m.order = [...picked, ...m.order.filter((n) => !seen.has(n))];
 }
 
-/** 名单之外的条目从两模式中剔除（真实名单变化时调用）。 */
-export function pruneToCatalog(state: AutoSelectState, names: readonly string[]): void {
+/** 把两模式的顺序对齐到给定名单：名单外的剔除，缺失的按名单顺序追加到尾部，使 order 成为名单的一个排列。 */
+export function syncToCatalog(state: AutoSelectState, names: readonly string[]): void {
   const keep = new Set(names);
-  for (const mode of [state.modes.normal, state.modes.dev]) {
-    mode.order = mode.order.filter((n) => keep.has(n));
+  for (const key of ['normal', 'dev'] as const) {
+    const seen = new Set<string>();
+    const kept = state.modes[key].order.filter((n) => keep.has(n) && !seen.has(n) && seen.add(n));
+    state.modes[key].order = [...kept, ...names.filter((n) => !seen.has(n))];
   }
 }
 
@@ -81,7 +74,9 @@ const isNames = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) =
 function parseMode(v: unknown, names: readonly string[]): ModeState | null {
   if (!isRecord(v) || !isNames(v.order)) return null;
   const keep = new Set(names);
-  return { order: v.order.filter((n, i, all) => keep.has(n) && all.indexOf(n) === i) };
+  const kept = v.order.filter((n, i, all) => keep.has(n) && all.indexOf(n) === i);
+  // 旧存档的未加入形态：缺失的供应商按名单顺序补到尾部，全量有序
+  return { order: [...kept, ...names.filter((n) => !kept.includes(n))] };
 }
 
 /**
