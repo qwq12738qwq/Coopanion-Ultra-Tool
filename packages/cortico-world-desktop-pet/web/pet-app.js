@@ -22,8 +22,8 @@ import { RESTYLE_MS, SWAP_MS, restyle, springSize, swapIn, swapOut } from './swa
 import { accentColors, announcePainted, bubbleCss, dressFloor, glowColor, lightWall, modeButton, setGlow } from './stage.js';
 import { bindAppearance } from './appearance.js';
 import { createMic } from './mic.js';
-import { MAX_GAP, RESTING_FPS, runFrames } from './frame-loop.js';
-import { cssMs, growFrom } from './motion-frames.js';
+import { RESTING_FPS, runFrames } from './frame-loop.js';
+import { approachShare, cssMs, growFrom } from './motion-frames.js';
 import { showHide } from './show-hide.js';
 import { motionLevel, setMotionChoice, watchMotion } from './motion-level.js';
 import { mountHints, tipOf, tipWithoutNote } from './hints.js';
@@ -98,9 +98,33 @@ let talkKeyDown = false;
 if (host) sfx.unlock();
 else ['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => sfx.unlock(), { capture: true }));
 
-/** Page pixels the window reaches below the floor, over a taskbar (the window process says how many); a figure may draw there. */
-let below = 0;
-const floorGap = () => (host ? 2 + below : 48);
+/**
+ * Where the floor is, as the window process says: `below`, the page pixels the window reaches below the work area,
+ * over a taskbar (a figure may draw there); `rise`, how far a bar that hid at the bottom reaches above the window's
+ * bottom now; `clip`, the figure is not drawn over that bar.
+ */
+const floor = { below: 0, rise: 0, clip: false };
+/**
+ * The rise as the floor follows it: it closes on the reported one at RISE_RATE a second (motion-frames.js
+ * `approachShare`: 63% in a 20th of a second, at once at low motion), smoothing the steps a bar comes out and hides
+ * in (about 30 a second).
+ */
+let riseShown = 0;
+const RISE_RATE = 20;
+const floorGap = () => (host ? 2 + floor.below + riseShown : 48);
+/** The lowest the menu, the hover buttons, the sliders and the look wheel reach: the top of a bar that is out, else the window's bottom. */
+const uiBottom = () => innerHeight - (riseShown > 0 ? floor.below + riseShown : 0);
+/** Whether page point `p` is over a bar the figure is not drawn over. */
+const overBar = (p) => floor.clip && p.y >= uiBottom();
+const clipFigure = () => { stage.style.clipPath = floor.clip && riseShown > 0 ? `inset(0 0 ${f(innerHeight - uiBottom())}px 0)` : ''; };
+/** Moves the shown rise toward the reported one; true while it moved. */
+function stepRise(dt) {
+  if (riseShown === floor.rise) return false;
+  riseShown += (floor.rise - riseShown) * approachShare(RISE_RATE, dt);
+  if (Math.abs(floor.rise - riseShown) < .5) riseShown = floor.rise;
+  clipFigure();
+  return true;
+}
 /** The size the body is drawn at: `prefs.scale` reached on a spring (swap-motion.js), so a new size grows or shrinks into place. */
 const drawnScale = springSize(1);
 /** Whether a size has come from the World yet: the first one is taken at once, without the spring. */
@@ -126,7 +150,11 @@ const at = () => body?.layout ?? null;
 /** What the body is told of the page: talking orders hold its roaming off, and these states. */
 const bodyState = { listening: false, thinking: false, thoughtShown: true, dialogOpen: false, optionCount: 0, still: false, status: null, motion: 'system' };
 const holdRoam = (seconds) => body?.set({ hold: seconds });
-host?.onFloor?.((px) => { below = px; body?.set({ bounds: bounds() }); });
+host?.onFloor?.((next) => {
+  Object.assign(floor, next);
+  clipFigure();
+  body?.set({ bounds: bounds() });
+});
 // the window reads the windows on its display only while the body on screen asks for them (`watchWindows`)
 host?.onWindows?.((desk) => body?.setWindows(desk));
 let fittedWidth = innerWidth;
@@ -794,9 +822,20 @@ function skipLine(el, it, id) {
   return true;
 }
 
-/** A click on a line's bubble, away from its links, ends the whole line as the person's own lines close. */
+/**
+ * A click on a line's bubble, away from its links, ends the whole line as the person's own lines close: its voice
+ * stops and its later beats are dropped. On a question still typing, the click writes the rest of it out without the
+ * voice, and its options follow in the next frame (stepDialog).
+ */
 bubble.addEventListener('click', (e) => {
-  if (item?.kind !== 'say' || e.target.closest('a')) return;
+  if (bubble.hidden || e.target.closest('a')) return;
+  if (item?.kind === 'ask' && item.shown < item.text.length) {
+    speech.stop();
+    item.shown = item.text.length;
+    bubble.querySelector('.b-text').replaceChildren(linked(item.text, item.shown));
+    return;
+  }
+  if (item?.kind !== 'say') return;
   skipLine(bubble, item, item.id);
 });
 
@@ -2285,7 +2324,7 @@ function placeMenu(l) {
   const c = spotOf(l), { left, right } = c;
   const onRight = layBeside(grid, left, right, innerWidth);
   // whole pixels: the menu rides up and down with the body, and text at a fraction of a pixel snaps on its own, apart from its frame
-  const y = (el) => { el.style.top = Math.round(clamp(c.y - el.offsetHeight / 2, 8, innerHeight - el.offsetHeight - 8)) + 'px'; };
+  const y = (el) => { el.style.top = Math.round(clamp(c.y - el.offsetHeight / 2, 8, uiBottom() - el.offsetHeight - 8)) + 'px'; };
   y(grid);
   // the run controls hold their edge next to the body, so the quit question grows away from it
   // a long quit question (Japanese, Russian) that would run off the left edge stays on the screen
@@ -2642,7 +2681,7 @@ function spinTo(i, now = false) {
 function placeWheel(l) {
   const c = spotOf(l), w = wheel.offsetWidth, h = wheel.offsetHeight;
   wheel.style.left = f(clamp(c.head.x - w / 2, 8, innerWidth - w - 8)) + 'px';
-  wheel.style.top = f(clamp(c.top - h - 22, 8, innerHeight - h - 8)) + 'px';
+  wheel.style.top = f(clamp(c.top - h - 22, 8, uiBottom() - h - 8)) + 'px';
 }
 
 const inRect = (p, r, m = 0) => p.x >= r.left - m && p.x <= r.right + m && p.y >= r.top - m && p.y <= r.bottom + m;
@@ -2816,7 +2855,7 @@ function placeSlider(kind, l) {
   const el = SLIDERS[kind].el, w = el.offsetWidth, h = el.offsetHeight, { head } = spotOf(l);
   el.style.left = f(clamp(head.x - w / 2, 8, innerWidth - w - 8)) + 'px';
   // the slider's box holds the value's bubble over the knob: its bottom sits just over the head
-  el.style.top = f(clamp(head.y - h - 10, 8, innerHeight - h - 8)) + 'px';
+  el.style.top = f(clamp(head.y - h - 10, 8, uiBottom() - h - 8)) + 'px';
 }
 /** The pointer is on the slider of `kind`, or on the one shown. */
 function overSlider(p, kind = shownSlider()) {
@@ -2986,7 +3025,7 @@ document.addEventListener('pointermove', (e) => {
   if (pressing && e.buttons === 0) pressing = false;
   // while the window moves to another display, moves may come in either display's coordinates; the drag shifts over once it has moved
   if (!shifting) body?.pointer('move', { ...p, t: e.timeStamp });
-  const hit = !!body?.hit(p), ui = !!overUi(e);
+  const hit = !overBar(p) && !!body?.hit(p), ui = !!overUi(e);
   diag.move = { at: performance.now(), type: e.pointerType, x: Math.round(p.x), y: Math.round(p.y), hit, ui };
   diag.types.add(e.pointerType);
   if (e.pointerType !== diag.type) {
@@ -3021,7 +3060,7 @@ host?.onCursor?.((p) => {
   }
   polled = p;
   const el = document.elementFromPoint(p.x, p.y);
-  const hit = !!body?.hit(p), ui = !!el?.closest?.(UI_SELECTOR);
+  const hit = !overBar(p) && !!body?.hit(p), ui = !!el?.closest?.(UI_SELECTOR);
   diag.poll = { at: performance.now(), x: p.x, y: p.y, hit, ui };
   setInteractive(rendering() && (pressing || barHeld || sliding() || hit || ui), 'poll');
 });
@@ -3214,7 +3253,7 @@ function placeTools(l) {
   if (tools.dataset.side && tools.dataset.side !== side) glide([tools]);
   tools.dataset.side = side;
   layBeside(tools, left, right, innerWidth);
-  tools.style.top = f(clamp(y - tools.offsetHeight / 2, 8, innerHeight - tools.offsetHeight - 8)) + 'px';
+  tools.style.top = f(clamp(y - tools.offsetHeight / 2, 8, uiBottom() - tools.offsetHeight - 8)) + 'px';
 }
 function layout(dt = 0) {
   const l = at();
@@ -3354,35 +3393,32 @@ function stepBackdrop(dt) {
 const HIDDEN_FPS = 10;
 /** The last error the page logged, so one that keeps recurring is reported once, not once a frame. */
 let frameErr = null;
-/** Logs `err` unless its message is the one already logged: a step that throws the same way every time says so once. */
-function noteFrameErr(err) {
-  const msg = err?.message ?? String(err);
-  if (msg === frameErr) return;
-  frameErr = msg;
-  console.error(err);
-}
 /** When the last frame was drawn (ms), and when a draw whose timestamp had not advanced past the last one was last logged. */
-let drawnAt = null, stalls = 0, stallLoggedAt = -Infinity;
+let stalls = 0, stallLoggedAt = -Infinity, framed = false;
 /**
- * Frames per second the page steps and draws now. The simulation steps at RESTING_FPS while the window is shown and
- * at HIDDEN_FPS while it is hidden, whatever the display does: a covered window keeps its timers. Drawing follows
- * the display: `prefs.frameRate` while the body moves (its layout's `moving`), changes figure, look or size, and
- * always while `lockFrameRate` is on, RESTING_FPS otherwise; a rate of 0, or one above the display's, draws on
- * every refresh.
+ * Frames per second: `prefs.frameRate` while the body moves (its layout's `moving`), changes figure, look or size, and
+ * always while `lockFrameRate` is on, RESTING_FPS otherwise; a frame rate of 0, or one above the display's, draws on every display refresh. Each frame
+ * redraws what changed in the figure, so the window's CPU and GPU time grows with this rate.
+ *
+ * While the pet window is hidden, frames come at HIDDEN_FPS: the clock, the orders, the bubbles' text and the body's
+ * motion go on, so a walk still arrives and a line still runs out, but the body is not drawn, nothing on the stage is
+ * placed, the screen behind is not sampled and the streaming layer gets no frames.
+ *
+ * Each frame advances the clock by the time since the frame before, in steps (frame-loop.js); the page's orders and
+ * the body take every step, and only the last one is drawn.
  */
-function pace() {
-  // a switch of figure or look, or a size on its way, is motion too: at the resting rate it would show as stutter
-  const full = prefs.lockFrameRate || !!at()?.moving || (!!host && drawnScale.moving) || performance.now() < smoothUntil;
-  return { tick: windowShown ? RESTING_FPS : HIDDEN_FPS, draw: full ? prefs.frameRate : RESTING_FPS };
-}
-/**
- * Steps the page `steps` seconds: its clock, the orders, the bubbles' text, the status and the body. The loop runs
- * it on a timer, so a covered or hidden window keeps its simulation: a line types out, `pet_ask` times out and a
- * walk arrives while nothing is drawn.
- */
-function tick(steps) {
+function frame(steps, now, last) {
+  const drawn = windowShown;
+  if (framed && now <= last) {
+    stalls++;
+    if (performance.now() - stallLoggedAt > 60_000) {
+      stallLoggedAt = performance.now();
+      console.warn(`[pet] 帧时间戳没有前进(累计 ${stalls} 次):now=${now} 上一帧=${last} 页面=${document.visibilityState} 焦点=${document.hasFocus()} 模式=${at()?.mode ?? '-'}`);
+    }
+  }
+  framed = true;
   try {
-    for (const dt of steps) {
+    steps.forEach((dt, i) => {
       T += dt;
       stepActs();
       stepDialog(dt);
@@ -3396,59 +3432,38 @@ function tick(steps) {
       modeBlockedDrawn = modeBlockedNow;
       const optionCount = item?.kind === 'ask' && !item.confirm && item.optsShown && !item.answered ? item.options.length : 0;
       setBody({ dialogOpen: !!item || !!listen.phase, optionCount, still: !menu.hidden });
-      if (drawnScale.step(dt)) body?.set({ bounds: bounds() });
-      // false: drawing is the other clock's, and a window that gets no refresh gets no draw
-      body?.tick(dt, false);
-    }
-  } catch (err) {
-    // a throwing step must not take the loop with it: a broken figure throws again on every step it takes
-    noteFrameErr(err);
-  }
-  // a wait that throws is over for this step, and the rest of the waits it was queued with still run
-  for (const done of afterFrame.splice(0)) {
-    try { done(); } catch (err) { console.error(err); }
-  }
-}
-/**
- * Draws the page from the state the ticks left it in: the body, its bubbles, its controls, the stage behind it
- * and the layer the stream takes. The loop runs it on display refreshes; a hidden window draws nothing.
- */
-function draw(now) {
-  if (!windowShown) return;
-  // a timestamp not past the last draw's has no time to draw over; where such timestamps come from is not known yet
-  if (drawnAt !== null && now <= drawnAt) {
-    stalls++;
-    if (performance.now() - stallLoggedAt > 60_000) {
-      stallLoggedAt = performance.now();
-      console.warn(`[pet] 帧时间戳没有前进(累计 ${stalls} 次):now=${now} 上一帧=${drawnAt} 页面=${document.visibilityState} 焦点=${document.hasFocus()} 模式=${at()?.mode ?? '-'}`);
-    }
-  }
-  const dt = drawnAt === null ? 0 : Math.min(MAX_GAP, Math.max(0, (now - drawnAt) / 1000));
-  drawnAt = now;
-  try {
-    // the body draws the state the ticks advanced
-    body?.tick(0, true);
-    // in a tab the body is drawn at size 1: a wide one is shrunk to the room the stage has
+      const resized = drawnScale.step(dt);
+      if (stepRise(dt) || resized) body?.set({ bounds: bounds() });
+      body?.tick(dt, drawn && i === steps.length - 1);
+    });
     const l = at();
     if (!host && l && !l.moving && !l.pressing) {
       const S = shrinkToBox(tabS, tabRoom(), l.box);
       if (S !== tabS) { tabS = S; body.set({ bounds: bounds() }); }
     }
-    stepBackdrop(dt);
-    stepTools();
-    stepWheel();
-    stepSlider();
-    stepFade();
-    stepLend();
-    layout(dt);
-    stepInputShape();
-    // the frame's own time, so the layer shows frames as far apart as they were drawn
-    if (overlayOn) host.overlayFrame(overlayRect(), performance.timeOrigin + now);
+    if (drawn) {
+      const dt = steps.reduce((a, b) => a + b, 0);
+      stepBackdrop(dt);
+      stepTools();
+      stepWheel();
+      stepSlider();
+      stepFade();
+      stepLend();
+      layout(dt);
+      stepInputShape();
+      // the frame's own time, so the layer shows frames as far apart as they were drawn
+      if (overlayOn) host.overlayFrame(overlayRect(), performance.timeOrigin + now);
+    }
   } catch (err) {
-    // a throwing draw must not take the loop with it: a broken figure throws again on every frame it draws
-    noteFrameErr(err);
+    // a throwing step must not take the loop with it: the next frame is only asked for after this returns, and
+    // without it the pet freezes for good (a broken figure throws again on every frame it draws)
+    const msg = err?.message ?? String(err);
+    if (msg !== frameErr) { frameErr = msg; console.error(err); }
   }
+  for (const done of afterFrame.splice(0)) done();
+  // a switch of figure or look, or a size on its way, is motion too: at the resting rate it would show as stutter
+  const full = drawn && (prefs.lockFrameRate || !!at()?.moving || (!!host && (drawnScale.moving || riseShown !== floor.rise)) || performance.now() < smoothUntil);
+  // a moving rate of 0 draws on every display refresh
+  return { fps: full ? prefs.frameRate : drawn ? RESTING_FPS : HIDDEN_FPS, refresh: full };
 }
-addEventListener('pagehide', reportPosition);
-// drawn frames stop while the window is hidden or occluded, which `rendering()` reads
-runFrames({ tick, draw, pace }, { refreshed: () => { if (windowShown) lastFrameAt = performance.now(); } });
+runFrames(frame, { refreshed: () => { if (windowShown) lastFrameAt = performance.now(); } });

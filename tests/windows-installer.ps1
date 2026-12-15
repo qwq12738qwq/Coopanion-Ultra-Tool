@@ -126,7 +126,7 @@ try {
         if (-not $closing.HasExited) { Stop-Process -InputObject $closing }
     }
     if (Test-Path -LiteralPath $state) { throw 'The rollback did not finish.' }
-    if ((Get-Content -LiteralPath "$data\logs\installer.log" -Tail 1) -notmatch 'stage=back up previous files file=icudtl.dat result=rollback complete') {
+    if ((Get-Content -LiteralPath "$data\logs\installer.log" -Tail 1) -notmatch 'stage=back up previous files file=icudtl.dat result=rollback complete move=icudtl.dat error=32$') {
         throw 'The expected sharing violation did not cause the rollback.'
     }
 
@@ -152,6 +152,9 @@ try {
         }
         if ((Get-FileHash -LiteralPath "$old\Coopanion.exe").Hash -ne $exeHash) {
             throw 'The interrupted recovery changed the executable in the backup.'
+        }
+        if ((Get-Content -LiteralPath "$data\logs\installer.log" -Tail 1) -notmatch 'stage=recover interrupted installation file=icudtl.dat result=recovery pending move=\.coopanion-update\\old\\icudtl.dat error=32$') {
+            throw 'The installer went on after the recovery failed to move a file.'
         }
         Assert-Preserved
     } finally {

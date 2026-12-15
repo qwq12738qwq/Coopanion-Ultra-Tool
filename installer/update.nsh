@@ -9,6 +9,7 @@ Var installLog
 Var moveFrom
 Var moveTo
 Var failedFile
+Var moveErrors
 Var failure
 Var installedVersion
 Var result
@@ -70,7 +71,7 @@ Function WriteFailure
   FileOpen $0 "$installLog" a
   ${IfNot} ${Errors}
     ${GetTime} "" "L" $1 $2 $3 $4 $5 $6 $7
-    FileWrite $0 "$3-$2-$1 $5:$6:$7 version=${VERSION} exit=2 stage=$failure file=$failedFile result=$result$\r$\n"
+    FileWrite $0 "$3-$2-$1 $5:$6:$7 version=${VERSION} exit=2 stage=$failure file=$failedFile result=$result$moveErrors$\r$\n"
     FileClose $0
   ${EndIf}
 FunctionEnd
@@ -93,13 +94,20 @@ Function ClearUpdateFailure
   Delete "$INSTDIR\data\logs\last-update-error.txt"
 FunctionEnd
 
-; MOVEFILE_WRITE_THROUGH without a cross-volume copy fallback.
+; MOVEFILE_WRITE_THROUGH without a cross-volume copy fallback. A failed move adds its source,
+; relative to $INSTDIR, and the system error code to $moveErrors, which WriteFailure appends.
 !macro moveChecked SOURCE DESTINATION
-  System::Call 'kernel32::MoveFileExW(w "${SOURCE}", w "${DESTINATION}", i 8) i .r0'
+  System::Call 'kernel32::MoveFileExW(w "${SOURCE}", w "${DESTINATION}", i 8) i .r0 ?e'
   ${If} $0 == 0
+    StrLen $0 "$INSTDIR\"
+    StrCpy $0 "${SOURCE}" "" $0
+    StrCpy $moveErrors "$moveErrors move=$0 error="
+    Pop $0
+    StrCpy $moveErrors "$moveErrors$0"
     SetErrors
     Return
   ${EndIf}
+  Pop $0
 !macroend
 
 !macro moveEntry NAME
@@ -230,6 +238,7 @@ Function RetireTransaction
   ClearErrors
 FunctionEnd
 
+; ${If} ${Errors} clears the error flag; the checks here set it again for the caller.
 Function RecoverInstallation
   ClearErrors
   ${If} ${FileExists} "$updateDir\commit"
@@ -244,10 +253,12 @@ Function RecoverInstallation
       StrCpy $moveTo "$updateDir\new"
       Call MoveProgramFiles
       ${If} ${Errors}
+        SetErrors
         Return
       ${EndIf}
       Call MarkRestore
       ${If} ${Errors}
+        SetErrors
         Return
       ${EndIf}
     ${EndIf}
@@ -255,6 +266,7 @@ Function RecoverInstallation
     StrCpy $moveTo "$INSTDIR"
     Call MoveProgramFiles
     ${If} ${Errors}
+      SetErrors
       Return
     ${EndIf}
   ${EndIf}
