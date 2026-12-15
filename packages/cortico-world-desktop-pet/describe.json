@@ -185,6 +185,7 @@
                 "fade",
                 "dress",
                 "cua",
+                "mcpMode",
                 "worlds"
               ]
             },
@@ -290,7 +291,7 @@
     },
     {
       "name": "mcp_register",
-      "description": "Register an MCP service of your own and give it tools, or replace one you registered before. Files go into the pet's own directory for the id, `index.mjs` being the entry unless the transport is given as well; a stdio service starts from that directory, and a single file written without a transport is started as `node index.mjs`. The call succeeds only once the service answers a tool listing: the receipt names the service, how many tools it adds and which, and those tools are callable from the next turn. It fails with the service's own words — a process that would not start, the end of its error output, a protocol error, a tool name already taken — so the code can be corrected and registered again. An id the person installed is refused: only they can remove it.",
+      "description": "Register an MCP service of your own and give it tools, or replace one you registered before. Files go into the pet's own directory for the id, `index.mjs` being the entry unless the transport is given as well; a stdio service starts from that directory, and a single file written without a transport is started as `node index.mjs`. At least one file is required. The call succeeds only once the service answers a tool listing: the receipt names the service, how many tools it adds and which, and those tools are callable from the next turn. It fails with the service's own words — a process that would not start, the end of its error output, a protocol error, a tool name already taken — so the code can be corrected and registered again. An id the person installed is refused: only they can remove it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -354,7 +355,8 @@
           },
           "files": {
             "type": "array",
-            "description": "Files of the service, written under the pet's directory for this id before it starts; the whole set is written on each register, so give every file each time. Paths are relative and may not leave the directory.",
+            "minItems": 1,
+            "description": "Files of the service, written under the pet's directory for this id before it starts; at least one is required, and the whole set is written on each register, so give every file each time. Paths are relative and may not leave the directory.",
             "items": {
               "type": "object",
               "properties": {
@@ -376,7 +378,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "files"
         ]
       },
       "tags": [
@@ -389,13 +392,17 @@
     },
     {
       "name": "mcp_unregister",
-      "description": "Remove an MCP service you registered, its directory and its tools. The tools are gone from the next turn. A service the person installed is refused: they remove it in the panel, and you can keep calling its tools meanwhile.",
+      "description": "Remove an MCP service you registered, its directory and its tools. The tools are gone from the next turn. Deleting removes every file in the service directory (code and data) and cannot be undone: call with confirm: true to delete for good, and replace a service by registering again under the same id instead of unregistering first when only the code changes. A service the person installed is refused: they remove it in the panel, and you can keep calling its tools meanwhile.",
       "parameters": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "description": "Service id."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Set true to delete the service directory for good; without it nothing is deleted and the receipt only warns."
           }
         },
         "required": [
