@@ -430,13 +430,13 @@ export function coopanionPersona(Base: typeof Cormini) {
     /** 装配层共享的 MCP 模式状态(单一对象,Persona 与桌宠 World 共用);缺省自建 dev。 */
     private readonly modeRef: McpModeRef;
     /** 本批冻结的模式:批开始从 modeRef 取快照,整批执行拦截读它,批中切换下一批生效。 */
-    private batchMode: McpMode = 'dev';
+    private batchMode: McpMode = 'normal';
     /** 上次已注记给模型的模式;与 batchMode 不同时注记一次,null 为尚未注记。 */
     private lastNotedMode: McpMode | null = null;
 
     constructor(opts: CoopanionPersonaOptions) {
       super(opts);
-      this.modeRef = opts.mcpModeRef ?? { mode: 'dev' };
+      this.modeRef = opts.mcpModeRef ?? { mode: 'normal' };
     }
 
     override attach(core: CoreApi): void {

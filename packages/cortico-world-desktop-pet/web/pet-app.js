@@ -50,8 +50,8 @@ const prefs = {
   voice: { enabled: false, ready: false, detail: null, hint: '', mode: 'hold' },
   /** The actions shown as buttons beside the pet on hover. */
   hoverButtons: ['chat', 'voice'],
-  /** MCP 模式:'dev' 或 'normal',缺省开发模式;以世界快照为准,切换先乐观更新。 */
-  mcpMode: 'dev',
+  /** MCP 模式:'dev' 或 'normal',缺省普通模式(只调用已注册工具);以世界快照为准,切换先乐观更新。 */
+  mcpMode: 'normal',
   rememberPosition: false,
   /** Double-clicking the pet opens the typing box. */
   doubleClickChat: false,

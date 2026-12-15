@@ -442,7 +442,7 @@ async function cormini() {
 
 export async function main(): Promise<void> {
   /** The one shared MCP mode state for Persona and the pet World; the Persona persists it in its state. */
-  const mcpModeRef: { mode: 'dev' | 'normal' } = { mode: 'dev' };
+  const mcpModeRef: { mode: 'dev' | 'normal' } = { mode: 'normal' };
   let pet: DesktopPetWorld | null = null;
   /** Set once the bot exists; the pet's menu reads it only after the pet page connects. */
   let bus: WakeBus | null = null;

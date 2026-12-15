@@ -1102,7 +1102,7 @@ export class DesktopPetWorld implements World {
           t: 'init', ...page, pending: [...this.pendingChat], askId: this.ask?.id ?? null, phase: this.phase,
           activity: this.activity.steps.length ? { steps: this.activity.steps, startedAt: this.activity.startedAt } : null,
           paused: this.opts.controls?.isPaused?.() ?? false, user: this.userName, bot: this.botName(),
-          mcpMode: this.opts.mcpModeRef?.mode ?? 'dev',
+          mcpMode: this.opts.mcpModeRef?.mode ?? 'normal',
           imagesSeen: host?.modelFacts.accepts('image/jpeg') ?? false,
           textMax: CHAT_TEXT_MAX, answerMax: ANSWER_TEXT_MAX,
         });
@@ -1222,7 +1222,7 @@ export class DesktopPetWorld implements World {
       language: this.appLanguage,
       user: this.userName,
       mic: this.micOpen(),
-      mcpMode: this.opts.mcpModeRef?.mode ?? 'dev',
+      mcpMode: this.opts.mcpModeRef?.mode ?? 'normal',
       voice: this.voiceBrief(),
       micDevice: this.cfg.asr.mic.deviceId,
       status: this.status.status,
