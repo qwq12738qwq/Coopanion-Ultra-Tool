@@ -77,7 +77,6 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
   layout.append(index, detailRoot); root.append(layout);
   const opts = { signal: ctx.signal };
   let state = await get<HubState>('/api/providers', opts);
-  state.providers.sort((a, b) => Number(b.name === state.active) - Number(a.name === state.active));
   const modules = await get<Module[]>('/api/provider-modules', opts);
   if (ctx.signal.aborted) return;
   // 自动选择状态走状态面读数（与自动选择页同一来源）：开时手动切换按钮置灰并说明改去自动选择页调整；
@@ -96,6 +95,9 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
   };
   await readAutoSelectEnabled();
   if (ctx.signal.aborted) return;
+  // 接管时实际当前供应商排最前,未接管仍按名单 active;读数来自上面同一份 status,不新增轮询。
+  const sortCurrent = (): string => (autoTakeover && autoCurrent ? autoCurrent : state.active);
+  state.providers.sort((a, b) => Number(b.name === sortCurrent()) - Number(a.name === sortCurrent()));
   const problem = actionProblem(ui, root.ownerDocument, ctx.signal);
   const drafts = providerDrafts(root.ownerDocument.defaultView!.localStorage, state.scope);
   let selected = '';
@@ -348,6 +350,9 @@ async function mountConnections(ctx: FeatureContext): Promise<void> {
   }, USAGE_REFRESH_MS);
   paint();
   const wanted = ctx.route.segments[1] ?? (newDraft ? NEW_DRAFT_ID : undefined);
-  await select(wanted && (wanted === NEW_DRAFT_ID || state.providers.some(item => item.name === wanted)) ? wanted : state.providers.find(item => item.name === state.active)?.name ?? state.providers[0]?.name ?? '', true);
+  const preferred = autoTakeover && autoCurrent && state.providers.some(item => item.name === autoCurrent)
+    ? autoCurrent
+    : state.providers.find(item => item.name === state.active)?.name ?? state.providers[0]?.name ?? '';
+  await select(wanted && (wanted === NEW_DRAFT_ID || state.providers.some(item => item.name === wanted)) ? wanted : preferred, true);
 }
 export const providersFeature: FrameworkFeature = { route: 'providers', label: S.navLabel, icon: 'cpu', navGroup: S.navGroup, mount: mountProviders };

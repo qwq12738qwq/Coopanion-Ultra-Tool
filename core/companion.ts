@@ -637,6 +637,8 @@ export async function main(): Promise<void> {
   autoSelect = installAutoSelect(bot.core, loaded.config, mcpModeRef, {
     port: () => portRef.port,
     password: () => loaded.secret(WEB_PASSWORD_SECRET) || loaded.config.web.password || '',
+    // 密钥只进指纹哈希：进程环境优先，其次端点 .env，与 ProviderRegistry 的取值来源一致
+    secret: (name, envName) => process.env[envName] || secretReader(join(providersRoot(), name, '.env'))(envName) || '',
   });
   hintFailures(bot.core, loaded.config, () => pet);
   // set by app/core-host.cjs when this Core replaces one that exited unasked

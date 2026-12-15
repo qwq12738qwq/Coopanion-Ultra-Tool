@@ -240,8 +240,8 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
       refs.status.textContent = failed ? `! ${S.unavailable}` : active ? `● ${S.inUse}` : '';
       // 原因优先后端的标记失效读数（计数/错误摘要/下次探测），没有时用 readiness 的原因。
       const downInfo = backendDown.get(name);
-      refs.note.textContent = downInfo
-        ? S.downNote(downInfo.failures, downInfo.lastError, probeTime(downInfo.nextProbeAt))
+      refs.note.textContent = downInfo?.stale ? S.repairedNote
+        : downInfo ? S.downNote(downInfo.failures, downInfo.lastError, probeTime(downInfo.nextProbeAt))
         : failed ? (entry?.failReason ?? '') : '';
       refs.note.hidden = !refs.note.textContent;
       refs.el.classList.toggle('is-unavailable', failed);

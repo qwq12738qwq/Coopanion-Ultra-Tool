@@ -18,6 +18,7 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `Не удалось прочитать список поставщиков: ${msg}`,
   backendFailed: (msg: string) => `Не удалось синхронизировать конфигурацию бэкенда: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Помечен бэкендом как недоступный: неудач подряд ${failures}${error ? `, ${error}` : ''}${nextProbe ? `, следующая проверка ${nextProbe}` : ''}`,
+  repairedNote: 'Конфигурация исправлена; восстановится при следующем запросе',
   enabledLabel: 'Включить автоматический выбор',
   closedManual: 'Выключено: действует ручное переключение со страницы «Подключения моделей»',
   fallbackManual: (name: string) => `Сейчас используется (ручной выбор): ${name}`,

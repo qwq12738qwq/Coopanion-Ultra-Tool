@@ -18,6 +18,7 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `공급자 목록을 읽지 못했습니다: ${msg}`,
   backendFailed: (msg: string) => `백엔드 설정 동기화 실패: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `백엔드에서 사용 불가로 표시됨: 연속 실패 ${failures}회${error ? `, ${error}` : ''}${nextProbe ? `, 다음 확인 ${nextProbe}` : ''}`,
+  repairedNote: '설정이 수정되었습니다. 다음 요청에서 복구됩니다',
   enabledLabel: '자동 선택 사용',
   closedManual: '꺼짐: 모델 연결 페이지의 수동 전환을 따릅니다',
   fallbackManual: (name: string) => `현재 사용 중 (수동 폴백): ${name}`,

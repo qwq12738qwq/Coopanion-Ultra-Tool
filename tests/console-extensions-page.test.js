@@ -17,6 +17,7 @@ const { mountProviders } = await import('../console/advanced/features/providers/
 const { ConsolePageHost } = await import('../console/advanced/console-pages/host.ts');
 const { S: extensionStrings } = await import('../console/advanced/features/extensions/strings.ts');
 const { S: providerStrings } = await import('../console/advanced/features/providers/strings.ts');
+const { S: autoStrings } = await import('../console/features/autoselect/strings.ts');
 const { S: worldStrings } = await import('../console/advanced/features/worlds/strings.ts');
 const flush = async (n = 30) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
 const LIST = {
@@ -76,7 +77,7 @@ function stub(over = {}) {
     else if (u === '/api/webui/manifest') body = { protocolVersion: CONSOLE_PROTOCOL_VERSION, framework: {}, providers: over.pages ?? [] };
     else if (u === '/api/worlds/visibility') body = { driftedWorlds: over.driftedWorlds ?? [] };
     else if (u === '/api/providers') body = { scope: 'test-provider-tabs', active: over.active ?? '', providers: over.providers ?? [] };
-    else if (u === '/api/status') body = { autoSelect: { enabled: over.autoSelectEnabled ?? false, takeover: over.autoTakeover ?? false, current: over.autoCurrent ?? null, source: over.autoTakeover ? 'autoSelect' : 'manual' } };
+    else if (u === '/api/status') body = { autoSelect: { enabled: over.autoSelectEnabled ?? false, takeover: over.autoTakeover ?? false, current: over.autoCurrent ?? null, source: over.autoTakeover ? 'autoSelect' : 'manual', providers: over.autoProviders ?? [] } };
     else if (u.startsWith('/api/providers/') && u.endsWith('/delete')) { over.onDelete?.(u); body = { ok: true }; }
     else if (u.startsWith('/api/providers/')) { const name = decodeURIComponent(u.slice('/api/providers/'.length)); body = { name, revision: 'r1', references: over.references?.[name] ?? [], entry: { kind: 'openai', baseUrl: 'https://example.invalid', spec: { model: 'm' } }, secret: null }; }
     else if (u === '/api/provider-modules') body = [];
@@ -812,6 +813,10 @@ describe('provider connection cards', () => {
     expect(cardB.querySelector('.connection-status').textContent).toContain(providerStrings.active);
     expect(cardA.classList.contains('is-active')).toBe(false);
     expect(cardA.querySelector('.connection-status').dataset.tone).toBe('ready');
+    // 排序与默认详情同样跟随实际当前供应商
+    expect(order(root)).toEqual(['b', 'a', 'c']);
+    expect(cardB.classList.contains('is-selected')).toBe(true);
+    expect(cardA.classList.contains('is-selected')).toBe(false);
   });
   it('reorders the cards by dragging and keeps the order for the next visit', async () => {
     window.localStorage.clear();
@@ -948,6 +953,17 @@ describe('provider page tabs', () => {
     expect(root.querySelector('.provider-settings').hidden).toBe(false);
     expect(calls.some(call => call.url.startsWith('/api/extensions'))).toBe(false);
   });
+  it('shows the repaired-configuration note for a stale unavailable provider', async () => {
+    const connection = (name) => ({ name, moduleTitle: 'OpenAI', module: 'openai', model: 'm', revision: 'r1', readiness: { state: 'ready' }, usage: [] });
+    stub({ providers: ['a', 'b'].map(connection), active: 'a', autoProviders: [{ name: 'a', invalid: true, failures: 2, stale: true, lastError: 'HTTP 401 bad key' }] });
+    const { ctx, root } = await openProviders();
+    await navigate(ctx, 'autoselect');
+    await flush(80);
+    const note = root.querySelector('.provider-autoselect .connection-card[data-name="a"] .connection-secondary');
+    expect(note.textContent).toBe(autoStrings.repairedNote);
+    expect(note.textContent).not.toContain('HTTP 401');
+  });
+
   it('lays the auto-select pane out as index list plus detail column', async () => {
     const connection = (name) => ({ name, moduleTitle: 'OpenAI', module: 'openai', model: 'm', revision: 'r1', readiness: { state: 'ready' }, usage: [] });
     stub({ providers: ['a', 'b', 'c'].map(connection), active: 'a' });

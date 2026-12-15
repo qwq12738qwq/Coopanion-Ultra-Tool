@@ -18,6 +18,7 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `Échec de lecture de la liste des fournisseurs : ${msg}`,
   backendFailed: (msg: string) => `Échec de la synchronisation de la configuration backend : ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Marqué indisponible par le backend : ${failures} échecs consécutifs${error ? `, ${error}` : ''}${nextProbe ? `, prochain test ${nextProbe}` : ''}`,
+  repairedNote: 'Configuration corrigée ; rétablissement à la prochaine requête',
   enabledLabel: 'Activer la sélection automatique',
   closedManual: 'Désactivé : le changement manuel de la page « Connexions modèle » s’applique',
   fallbackManual: (name: string) => `En cours d’utilisation (repli manuel) : ${name}`,

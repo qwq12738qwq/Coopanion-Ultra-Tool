@@ -18,6 +18,7 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `プロバイダーリストの読み込みに失敗しました：${msg}`,
   backendFailed: (msg: string) => `バックエンド設定の同期に失敗しました：${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `バックエンドで使用不可とされています：${failures} 回連続失敗${error ? `、${error}` : ''}${nextProbe ? `、次回確認 ${nextProbe}` : ''}`,
+  repairedNote: '設定を修正済み。次のリクエストで復帰します',
   enabledLabel: '自動選択を有効にする',
   closedManual: '無効です：モデル接続ページの手動切り替えに従います',
   fallbackManual: (name: string) => `現在使用中（手動フォールバック）：${name}`,

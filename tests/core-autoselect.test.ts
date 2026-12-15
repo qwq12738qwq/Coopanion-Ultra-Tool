@@ -19,7 +19,7 @@ import { CONSOLE } from 'cortico/worlds/console/definition.ts';
 import { record } from 'cortico/protocol/open-responses/context.ts';
 import { responseRequest } from 'cortico/protocol/open-responses/context-helpers.ts';
 import {
-  AUTOSELECT_DEFAULT_PROBE_SEC, installAutoSelect, readAutoSelectConfig,
+  AUTOSELECT_DEFAULT_PROBE_SEC, endpointFingerprint, installAutoSelect, readAutoSelectConfig,
 } from '../core/autoselect.ts';
 
 const CORTICO = resolve(import.meta.dirname, '../vendor/cortico');
@@ -250,6 +250,25 @@ describe('installAutoSelect on a real Core', () => {
     companion().autoSelectEnabled = false;
   });
 
+  it('editing a marked provider makes the old verdict stale: the next request tries it again', async () => {
+    companion().autoSelectEnabled = true;
+    companion().autoSelectNormalOrder = 'b,a';
+    b.failStatus = 500;
+    await expect(ask()).resolves.toMatchObject({ origin: { instance: 'a' } });
+    b.failStatus = null;
+    // 配置未变：仍跳过 b
+    const before = b.hits;
+    expect((await ask()).origin.instance).toBe('a');
+    expect(b.hits).toBe(before);
+    // 改端点模型名：指纹变化，下一请求重新落回 b 并成功
+    const spec = loaded.config.providers.b!.spec!;
+    loaded.config.providers.b = { ...loaded.config.providers.b!, spec: { ...spec, model: 'model-b2' } };
+    const recovered = await ask();
+    expect(recovered.origin.instance).toBe('b');
+    expect(b.hits).toBe(before + 1);
+    companion().autoSelectEnabled = false;
+  });
+
   it('the switch on with an empty order falls back to the manual active provider', async () => {
     companion().autoSelectEnabled = true;
     companion().autoSelectNormalOrder = '';
@@ -258,5 +277,26 @@ describe('installAutoSelect on a real Core', () => {
     expect(out.origin.instance).toBe('a');
     expect(b.hits).toBe(bHits);
     companion().autoSelectEnabled = false;
+  });
+});
+
+describe('endpointFingerprint', () => {
+  const entry = { kind: 'coo', baseUrl: 'https://api.example.invalid', secret: 'KEY', spec: { model: 'm1', thinking: false }, options: { protocol: 'responses' } } as const;
+  it('same fields give the same fingerprint regardless of key order', () => {
+    const shuffled = { options: { protocol: 'responses' }, spec: { thinking: false, model: 'm1' }, secret: 'KEY', baseUrl: 'https://api.example.invalid', kind: 'coo' };
+    expect(endpointFingerprint(shuffled as never)).toBe(endpointFingerprint(entry as never));
+  });
+  it('a changed model or base URL changes it', () => {
+    const base = endpointFingerprint(entry as never);
+    expect(endpointFingerprint({ ...entry, spec: { ...entry.spec, model: 'm2' } } as never)).not.toBe(base);
+    expect(endpointFingerprint({ ...entry, baseUrl: 'https://other.example.invalid' } as never)).not.toBe(base);
+  });
+  it('the secret only enters as a hash: it changes the fingerprint and never appears in it', () => {
+    const withKey = endpointFingerprint(entry as never, 'sk-very-secret-123');
+    expect(withKey).toMatch(/^[0-9a-f]{16}$/);
+    expect(withKey).not.toContain('sk-very-secret');
+    expect(withKey).not.toBe(endpointFingerprint(entry as never, 'sk-other-456'));
+    expect(endpointFingerprint(entry as never, 'sk-very-secret-123')).toBe(withKey);
+    expect(endpointFingerprint(entry as never)).not.toBe(withKey);
   });
 });

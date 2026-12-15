@@ -62,11 +62,13 @@ export function backendState(
   };
 }
 
-/** 后端状态面里一个被标记失效的供应商的读数（计数、错误摘要、下次探测时刻）。 */
+/** 后端状态面里一个被标记失效的供应商的读数（计数、错误摘要、下次探测时刻、结论是否过期）。 */
 export interface BackendDownInfo {
   failures: number;
   lastError: string | null;
   nextProbeAt: string | null;
+  /** 端点配置在标记失效之后变过：下一次请求会自动恢复，界面提示「已修复配置」。 */
+  stale: boolean;
 }
 
 const isRecordLoose = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -81,6 +83,7 @@ export function downFromStatus(providers: unknown): Map<string, BackendDownInfo>
       failures: typeof p.failures === 'number' && Number.isInteger(p.failures) && p.failures >= 0 ? p.failures : 0,
       lastError: typeof p.lastError === 'string' && p.lastError ? p.lastError : null,
       nextProbeAt: typeof p.nextProbeAt === 'string' && p.nextProbeAt ? p.nextProbeAt : null,
+      stale: p.stale === true,
     });
   }
   return down;
@@ -92,12 +95,13 @@ export function enabledOf(autoSelect: unknown): boolean | null {
   return typeof autoSelect.enabled === 'boolean' ? autoSelect.enabled : null;
 }
 
-/** 失效集合 = readiness 失效 ∪ 后端标记失效，同一套呈现（is-unavailable 与状态位）消费它。 */
+/** 实际会阻止使用的失效集合：readiness 失效 ∪ 后端标记失效；结论已过期（stale）的条目下一次请求即恢复，不算在内。 */
 export function mergeUnavailable(
   readinessFailed: ReadonlySet<string>,
   down: ReadonlyMap<string, BackendDownInfo>,
 ): Set<string> {
-  return new Set([...readinessFailed, ...down.keys()]);
+  const effective = [...down].filter(([, info]) => !info.stale).map(([name]) => name);
+  return new Set([...readinessFailed, ...effective]);
 }
 
 const emptyMode = (names: readonly string[]): ModeState => ({ order: [...names] });

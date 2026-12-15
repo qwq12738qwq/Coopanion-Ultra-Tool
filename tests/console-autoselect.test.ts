@@ -128,7 +128,7 @@ describe('autoselect preview state', () => {
       'junk',
       { invalid: true },
     ]);
-    expect(down.get('a')).toEqual({ failures: 3, lastError: 'HTTP 429 limited', nextProbeAt: '2026-01-01T01:00:00.000Z' });
+    expect(down.get('a')).toEqual({ failures: 3, lastError: 'HTTP 429 limited', nextProbeAt: '2026-01-01T01:00:00.000Z', stale: false });
     expect(down.has('b')).toBe(false);
     const unavailable = mergeUnavailable(new Set(['c']), down);
     expect(unavailable).toEqual(new Set(['a', 'c']));
@@ -137,6 +137,11 @@ describe('autoselect preview state', () => {
     expect(currentOf(s, 'normal', mergeUnavailable(new Set(NAMES), down))).toBeNull();
     expect(downFromStatus(undefined).size).toBe(0);
     expect(downFromStatus('nope').size).toBe(0);
+    // stale：配置已改、下一请求即恢复的条目不算进实际失效集合，但仍留在读数里供提示
+    const stale = downFromStatus([{ name: 'a', invalid: true, failures: 1, stale: true }]);
+    expect(stale.get('a')).toMatchObject({ stale: true });
+    expect(mergeUnavailable(new Set(), stale)).toEqual(new Set());
+    expect(mergeUnavailable(new Set(), downFromStatus([{ name: 'a', invalid: true, stale: false }]))).toEqual(new Set(['a']));
   });
 
   it('reads the master switch from the status snapshot, null for malformed shapes', () => {

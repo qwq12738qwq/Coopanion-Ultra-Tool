@@ -18,6 +18,7 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `供應商清單讀取失敗：${msg}`,
   backendFailed: (msg: string) => `後端配置同步失敗：${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `後端標記失效：連續失敗 ${failures} 次${error ? `，${error}` : ''}${nextProbe ? `，${nextProbe} 再探測` : ''}`,
+  repairedNote: '已修復配置，待下個請求恢復',
   enabledLabel: '啟用自動選擇',
   closedManual: '已關閉：按模型供應商頁的手動切換',
   fallbackManual: (name: string) => `目前使用（手動回落）：${name}`,

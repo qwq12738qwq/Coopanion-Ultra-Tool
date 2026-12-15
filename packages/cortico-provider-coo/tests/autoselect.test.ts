@@ -25,19 +25,27 @@ interface FakeSupplier {
   target: AutoSelectTarget;
   calls: Array<{ model: string }>;
   setBehavior(behavior: () => Promise<Generation>): void;
+  /** 改配置指纹，模拟端点配置被修改。 */
+  setFingerprint(fingerprint: string): void;
 }
 
 function fakeSupplier(name: string): FakeSupplier {
   const calls: Array<{ model: string }> = [];
   let behavior: () => Promise<Generation> = async () => answered(name);
+  const target: AutoSelectTarget = {
+    name,
+    spec: { model: `model-${name}`, thinking: false },
+    fingerprint: `fp-${name}-1`,
+    module: 'fake',
+    moduleTitle: `Fake ${name}`,
+    baseUrl: `https://${name}.invalid`,
+    respond: async (req) => { calls.push({ model: req.model ?? '' }); return behavior(); },
+  };
   return {
     calls,
     setBehavior(next) { behavior = next; },
-    target: {
-      name,
-      spec: { model: `model-${name}`, thinking: false },
-      respond: async (req) => { calls.push({ model: req.model ?? '' }); return behavior(); },
-    },
+    setFingerprint(next) { target.fingerprint = next; },
+    target,
   };
 }
 
@@ -122,6 +130,42 @@ describe('AutoSelectSelector', () => {
     await expect(selector.respond(request(), {})).rejects.toMatchObject({ status: 429 });
   });
 
+  it('端点配置变化后旧失效结论过期：下一请求重新落回它并清零计数', async () => {
+    const { selector, supplier } = rig();
+    const a = supplier('a');
+    const b = supplier('b');
+    a.setBehavior(alwaysFail('a', 401));
+    // 401 标记 a 失效并在同一请求顺延到 b
+    const first = await selector.respond(request(), {});
+    expect(first.origin.instance).toBe('b');
+    expect(a.calls).toHaveLength(1);
+    // 配置未变：仍跳过 a，只落 b
+    const skipped = await selector.respond(request(), {});
+    expect(skipped.origin.instance).toBe('b');
+    expect(a.calls).toHaveLength(1);
+    // 改配置（指纹变化）+ 修好端点：同一请求内重新尝试 a
+    a.setFingerprint('fp-a-2');
+    a.setBehavior(async () => answered('a'));
+    const recovered = await selector.respond(request(), {});
+    expect(recovered.origin.instance).toBe('a');
+    expect(a.calls).toHaveLength(2);
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ failures: 0, invalid: false, lastError: null, stale: false });
+  });
+
+  it('状态面在配置变化后、下一请求之前以 stale 标明结论过期', async () => {
+    const { selector, config, supplier } = rig();
+    config.normalOrder = ['a'];
+    const a = supplier('a');
+    a.setBehavior(alwaysFail('a', 500));
+    await expect(selector.respond(request(), {})).rejects.toMatchObject({ status: 500 });
+    expect(selector.snapshot().providers.find((p) => p.name === 'a')).toMatchObject({ invalid: true, stale: false });
+    a.setFingerprint('fp-a-2');
+    const snap = selector.snapshot();
+    expect(snap.providers.find((p) => p.name === 'a')).toMatchObject({ invalid: true, stale: true });
+    // 过期条目按可用呈现为当前使用
+    expect(snap.current).toBe('a');
+  });
+
   it('探测成功后计数清零、失效解除，优先级回到首位', async () => {
     let now = 1_000_000;
     const { selector, config, supplier } = rig({ now: () => now, probe: async () => true });
@@ -173,6 +217,29 @@ describe('AutoSelectSelector', () => {
     } finally {
       selector.stop();
     }
+  });
+
+  it('接管时状态面带实际当前供应商的展示字段,未接管时省略', async () => {
+    const { selector, config, supplier } = rig();
+    supplier('a');
+    supplier('b');
+    const taken = selector.snapshot();
+    expect(taken).toMatchObject({
+      takeover: true, current: 'a',
+      currentModel: 'model-a', currentModule: 'fake', currentModuleTitle: 'Fake a', currentBaseUrl: 'https://a.invalid',
+    });
+    config.enabled = false;
+    const manual = selector.snapshot();
+    expect(manual.takeover).toBe(false);
+    for (const key of ['currentModel', 'currentModule', 'currentModuleTitle', 'currentBaseUrl']) expect(key in manual).toBe(false);
+  });
+
+  it('接管但顺序为空时也省略展示字段', () => {
+    const { selector, config } = rig();
+    config.normalOrder = [];
+    const snap = selector.snapshot();
+    expect(snap).toMatchObject({ enabled: true, takeover: false, source: 'manual' });
+    expect('currentModel' in snap).toBe(false);
   });
 
   it('双模式列表独立：开发模式用开发顺序尝试', async () => {

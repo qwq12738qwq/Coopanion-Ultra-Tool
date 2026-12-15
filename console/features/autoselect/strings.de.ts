@@ -18,6 +18,7 @@ export const S: Partial<typeof en> = {
   loadFailed: (msg: string) => `Anbieterliste konnte nicht gelesen werden: ${msg}`,
   backendFailed: (msg: string) => `Backend-Konfiguration konnte nicht synchronisiert werden: ${msg}`,
   downNote: (failures: number, error: string | null, nextProbe: string | null) => `Vom Backend als nicht verfügbar markiert: ${failures} Fehlschläge in Folge${error ? `, ${error}` : ''}${nextProbe ? `, nächste Prüfung ${nextProbe}` : ''}`,
+  repairedNote: 'Konfiguration korrigiert; wird mit der nächsten Anfrage wieder verfügbar',
   enabledLabel: 'Automatische Auswahl aktivieren',
   closedManual: 'Deaktiviert: Es gilt die manuelle Auswahl auf der Seite „Modellverbindungen“',
   fallbackManual: (name: string) => `Aktuell verwendet (manueller Rückfall): ${name}`,

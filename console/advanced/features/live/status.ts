@@ -62,6 +62,16 @@ export function createConnectionButton(ui: WebUi, open: (name: string | null) =>
   return {
     el,
     render(st) {
+      // 自动选择接管时显示实际当前供应商(状态面同一次解析的展示字段);否则与上游一致显示手动端点。
+      const auto = st?.autoSelect;
+      if (auto?.takeover === true) {
+        name = auto.current ?? null;
+        value.textContent = auto.current ? `${auto.current} · ${auto.currentModel ?? '-'}` : S.noProvider;
+        el.title = auto.current
+          ? `${auto.currentModuleTitle ?? auto.current}${auto.currentModule ? ` (${auto.currentModule})` : ''}${auto.currentBaseUrl ? `\n${auto.currentBaseUrl}` : ''}`
+          : S.noProvider;
+        return;
+      }
       const conn = st?.modelConnection;
       name = conn?.name ?? null;
       value.textContent = conn ? `${conn.name} · ${conn.model ?? '-'}` : S.noProvider;

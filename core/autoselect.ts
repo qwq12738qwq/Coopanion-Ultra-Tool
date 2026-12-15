@@ -19,9 +19,12 @@
  * 状态面经 Persona 的 `webUi.status` 并入既有公开路由 `GET /api/status` 的 `autoSelect` 字段，
  * 不新开路由。
  */
+import { createHash } from 'node:crypto';
 import { getByPath } from 'cortico/core/config-schema.ts';
+import { providerModules } from 'cortico/providers/registry.ts';
 import type { Core } from 'cortico/core/core.ts';
-import type { CoreConfig } from 'cortico/core/types.ts';
+import type { CoreConfig, LLMProviderEntry } from 'cortico/core/types.ts';
+import { appLanguage } from './language.ts';
 import {
   AUTOSELECT_DEFAULT_PROBE_MS, createAutoSelect, parseAutoSelectOrder, retryAttemptsOf,
   testEndpoint, type AutoSelectConfig, type AutoSelectSnapshot, type WebUiCall,
@@ -54,6 +57,21 @@ export function readAutoSelectConfig(config: CoreConfig): AutoSelectConfig {
   };
 }
 
+/**
+ * 一个端点当前配置的短指纹：取影响可用性的字段（kind、baseUrl、spec、options、multimodal、
+ * serviceTier），对象键排序后稳定序列化再取 sha256 前 16 位。密钥不存原文，只把它的 sha256
+ * 前 16 位并入输入，所以换密钥也会换指纹。失效标记与它比对：不同即旧结论过期。
+ */
+export function endpointFingerprint(entry: LLMProviderEntry, secret = ''): string {
+  const stable = (v: unknown): unknown => Array.isArray(v) ? v.map(stable)
+    : v !== null && typeof v === 'object'
+      ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((k) => [k, stable((v as Record<string, unknown>)[k])]))
+      : v;
+  const fields = [entry.kind, entry.baseUrl, entry.spec ?? null, entry.options ?? null, entry.multimodal ?? false, entry.serviceTier ?? null];
+  const secretHash = secret ? createHash('sha256').update(secret).digest('hex').slice(0, 16) : '';
+  return createHash('sha256').update(JSON.stringify([stable(fields), secretHash])).digest('hex').slice(0, 16);
+}
+
 export interface AutoSelectHandle {
   snapshot(): AutoSelectSnapshot;
   stop(): void;
@@ -61,13 +79,14 @@ export interface AutoSelectHandle {
 
 /**
  * 把自动选择层装到 `core.llm` 上并启动探测循环。`port` 给出本进程 WebUI 的回环端口
- * （监听就绪后由装配层写入），`password` 给出 WebUI 密码以便回环登录（未设密码时直接调用）。
+ * （监听就绪后由装配层写入），`password` 给出 WebUI 密码以便回环登录（未设密码时直接调用），
+ * `secret` 按端点名与变量名取密钥值（只用于指纹哈希，不落日志、不进状态面）。
  */
 export function installAutoSelect(
   core: Core<CoreConfig>,
   config: CoreConfig,
   modeRef: { mode: 'dev' | 'normal' },
-  opts: { port: () => number | null; password: () => string },
+  opts: { port: () => number | null; password: () => string; secret?: (name: string, envName: string) => string },
 ): AutoSelectHandle {
   const log = core.runlog.logger('autoselect');
   let cookie: string | null = null;
@@ -94,6 +113,12 @@ export function installAutoSelect(
     return await res.json() as never;
   };
 
+  /** 模块标题按界面语言本地化,与供应商页同一来源(`ProviderModule.title`/`localize`)。 */
+  const moduleTitle = (kind: string): string => {
+    const module = providerModules.find((m) => m.id === kind);
+    return module ? module.localize?.(appLanguage(config.language))?.title ?? module.title : kind;
+  };
+
   const llm = core.llm;
   const previousRespond = llm.respond.bind(llm);
   const selector = createAutoSelect({
@@ -103,7 +128,12 @@ export function installAutoSelect(
       const entry = config.providers[name];
       if (!entry?.spec) return undefined;
       const client = core.providers.bind(name);
-      return { name, spec: entry.spec, respond: (request, options) => client.respond(request, options) };
+      const secret = entry.secret ? opts.secret?.(name, entry.secret) ?? '' : '';
+      return {
+        name, spec: entry.spec, fingerprint: endpointFingerprint(entry, secret),
+        module: entry.kind, moduleTitle: moduleTitle(entry.kind), baseUrl: entry.baseUrl,
+        respond: (request, options) => client.respond(request, options),
+      };
     },
     fallback: (request, options) => previousRespond(request, options),
     probe: async (name) => {

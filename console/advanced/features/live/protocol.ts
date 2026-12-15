@@ -87,6 +87,12 @@ export interface StatusChip {
 
 export interface StatusSnapshot {
   modelConnection?: { name: string; model: string | null; module: string; moduleTitle: string; baseUrl: string; ready: boolean } | null;
+  /** 自动选择状态面:接管中时 current 是实际当前供应商,后四个展示字段与它同源。 */
+  autoSelect?: {
+    enabled: boolean; takeover: boolean; source: 'autoSelect' | 'manual'; mode: string;
+    probeMs: number; current: string | null;
+    currentModel?: string; currentModule?: string; currentModuleTitle?: string; currentBaseUrl?: string;
+  } | null;
   displayName?: string;
   loop?: LoopStatus | null;
   /**
