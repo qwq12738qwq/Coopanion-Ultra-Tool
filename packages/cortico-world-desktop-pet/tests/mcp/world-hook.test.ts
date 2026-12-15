@@ -271,6 +271,7 @@ describe('the four MCP tools', () => {
     expect(description('mcp_list')).toContain('Call this before registering a new service');
     expect(description('mcp_call')).toContain('Call `mcp_list` first');
     expect(description('mcp_call')).toContain('not in your tool table individually');
+    expect(description('mcp_call')).toContain('Independent calls can be issued together in one response');
   });
 
   it('mcp_list lists each tool\'s parameters with required marks and its description\'s first line, cut', async () => {
