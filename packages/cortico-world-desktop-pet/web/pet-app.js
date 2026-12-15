@@ -1875,34 +1875,39 @@ function trimMcpCalls() {
 function syncMcpPanel() { mcpPanel.hidden = mcpCalls.size === 0; }
 
 /* ---------- 提醒卫星:主气泡的第二个实例,与主气泡同排并列在宠物上左/上右 ---------- */
-/** 同时存在的卫星上限;满时最老的一颗按主气泡淡出方式让位。 */
+/** 同时存在的卫星上限;满时最老的一颗纯思考卫星按主气泡淡出方式让位,正在发言的不让(都在发言时多放一颗)。 */
 const SAT_MAX = 2;
+/** 思考卫星多久没有发言就藏起(秒):远大于一次 fork 的用时,只是失败时的兜底;元素留在数组里,晚到的发言取回它。 */
+const SAT_IDLE = 600;
 const satellitesBox = $('#satellites');
-/** 活跃卫星(最多 SAT_MAX 个,DOM 从池复用):{el, side, phase, born, beats, i, beatDone, shown, acc, spoken, fired, startAt, holdUntil, fadeAt, dying};phase 为 thinking/speech。 */
+/** 活跃卫星(DOM 从池复用,通常至多 SAT_MAX 个):{el, side, noticeId, phase, born, beats, i, beatDone, shown, acc, spoken, fired, startAt, holdUntil, fadeAt, dying, placed, x, bottom};phase 为 thinking/speech,placed 之后 x 与 bottom 是缓动中的 left 与底边。 */
 const satellites = [];
 /** 备用气泡元素(至多 SAT_MAX 个)。 */
 const satellitePool = [];
-/** 主气泡最近一次的宽高(仅尺寸;位置从不沿用跨时刻坐标,每帧由新鲜头部几何现算)。 */
-let mainBubbleSize = null;
 
 function onSatellite(m) {
-  if (m.phase === 'speech' && Array.isArray(m.beats)) showSatelliteSpeech(m.beats);
-  else if (m.phase === 'thinking') acquireSatellite(typeof m.text === 'string' ? m.text : '');
+  if (m.phase === 'speech' && Array.isArray(m.beats)) showSatelliteSpeech(m.beats, m.id);
+  else if (m.phase === 'thinking') acquireSatellite(typeof m.text === 'string' ? m.text : '', m.id);
 }
 
 /**
  * 新卫星走主气泡 thinking 状态的渲染原样(drawStatus 同一管线):带 text 时状态行就是用户原话
- * (statusParts 以 text 为头),不带时仍是思考图标加默认字样;speech 帧按到达顺序绑给最老的那颗,
- * 未配对时新建一颗直接说。
+ * (statusParts 以 text 为头),不带时仍是思考图标加默认字样。满了先让位最老的纯思考卫星,
+ * 都在发言时宁可多放一颗,也不挤掉正在说的。
  */
-function acquireSatellite(text) {
-  while (satellites.filter((s) => !s.dying).length >= SAT_MAX) retireSatellite(satellites.find((s) => !s.dying));
+function acquireSatellite(text, noticeId) {
+  while (satellites.filter((s) => !s.dying).length >= SAT_MAX) {
+    const yielding = satellites.find((s) => !s.dying && s.phase === 'thinking');
+    if (!yielding) break;
+    retireSatellite(yielding);
+  }
   const el = satellitePool.pop() ?? document.createElement('div');
   el.className = 'bubble satellite';
+  el.hidden = false;
   el.style.cssText = '';
   el.removeAttribute('data-kind'); el.removeAttribute('data-icon'); el.removeAttribute('aria-label');
   satellitesBox.append(el);
-  const sat = { el, side: 'right', phase: 'thinking', born: T, beats: [], i: -1, beatDone: false, shown: 0, acc: 0, spoken: null, fired: 0, startAt: 0, holdUntil: 0, fadeAt: -1, dying: false };
+  const sat = { el, side: 'right', noticeId, phase: 'thinking', born: T, beats: [], i: -1, beatDone: false, shown: 0, acc: 0, spoken: null, fired: 0, startAt: 0, holdUntil: 0, fadeAt: -1, dying: false, placed: false, x: 0, bottom: 0 };
   drawStatus({ kind: 'thinking', text: typeof text === 'string' ? text : '' }, true, el);
   el.classList.add('satellite');
   sat.side = pickSatelliteSide(el.offsetWidth);
@@ -1924,28 +1929,38 @@ satellitesBox.addEventListener('click', (e) => {
   if (skipLine(sat.el, sat)) retireSatellite(sat);
 });
 
-function showSatelliteSpeech(beats) {
-  const sat = satellites.find((s) => !s.dying && s.phase === 'thinking') ?? acquireSatellite();
+/**
+ * 发言落在同一颗思考卫星上:有通知 id 时找同 id 的,没有就找最老的一颗;被空闲兜底藏起的也取回,绝不另建。
+ */
+function showSatelliteSpeech(beats, noticeId) {
+  const waiting = satellites.filter((s) => !s.dying && s.phase === 'thinking');
+  const sat = (noticeId === undefined ? undefined : waiting.find((s) => s.noticeId === noticeId)) ?? waiting[0] ?? acquireSatellite();
+  sat.noticeId = noticeId;
+  sat.el.hidden = false;
   sat.beats = beats;
   sat.i = -1;
   sat.beatDone = false;
   sat.phase = 'speech';
 }
 
-/** 两侧活跃数少者胜;平局按主气泡两侧空间选大的一侧,选中的一侧放不下时换另一侧(fitsRight 同口径)。 */
+/** 主气泡的打开路径,用于卫星:保留 satellite 与 fading 这些主气泡的模板不认识的类名。 */
+function openSatelliteBubble(kind, html, sat) {
+  const kept = ['satellite', 'fading'].filter((c) => sat.el.classList.contains(c));
+  openBubble(kind, html, sat.el, sat);
+  sat.el.classList.add(...kept);
+}
+
+const otherSide = (side) => (side === 'right' ? 'left' : 'right');
+
+/** 头部两侧哪边更宽就选哪边,创建时一次;之后只在该侧真的放不下时才换(placeSatellites)。 */
 function pickSatelliteSide(w) {
-  const heads = satellites.filter((s) => !s.dying);
-  const leftCount = heads.filter((s) => s.side === 'left').length;
-  const rightCount = heads.length - leftCount;
-  if (leftCount !== rightCount) return leftCount < rightCount ? 'left' : 'right';
-  const r = mainRectOf();
-  if (!r) return 'right';
-  const roomLeft = r.left, roomRight = innerWidth - r.right;
-  let side = roomLeft >= roomRight ? 'left' : 'right';
-  const fits = side === 'right'
-    ? fitsRight(w, r.right + CONTROL_GAP, innerWidth)
-    : r.left - CONTROL_GAP - w >= 8;
-  if (!fits) side = side === 'right' ? 'left' : 'right';
+  const head = headOf(), main = mainRectOf();
+  if (!head) return 'right';
+  const room = (side) => side === 'right'
+    ? innerWidth - 8 - ((main?.right ?? head.x) + CONTROL_GAP)
+    : (main?.left ?? head.x) - CONTROL_GAP - 8;
+  let side = room('left') > room('right') ? 'left' : 'right';
+  if (w > room(side) && w <= room(otherSide(side))) side = otherSide(side);
   return side;
 }
 
@@ -1969,7 +1984,7 @@ function destroySatellite(sat) {
 
 /**
  * 卫星的每一拍都走主气泡 say 在 stepDialog 里的同一路径(openBubble/fitLine/typeText 同一管线,
- * actions 与 anchors 照样执行,停留时长公式相同);思考卫星超过 30 秒无发言即淡出(fork 失败兜底)。
+ * actions 与 anchors 照样执行,停留时长公式相同);思考卫星久无发言只藏起,不退役。
  */
 function stepSatellites(dt) {
   for (const sat of [...satellites]) {
@@ -1978,7 +1993,7 @@ function stepSatellites(dt) {
       continue;
     }
     if (sat.phase === 'thinking') {
-      if (T - sat.born > 30) retireSatellite(sat);
+      if (T - sat.born > SAT_IDLE) sat.el.hidden = true;
       continue;
     }
     if (sat.i < 0 || sat.beatDone) {
@@ -1990,8 +2005,8 @@ function stepSatellites(dt) {
       let lead = 0;
       for (const a of b.actions || []) { acts.push(a); lead = .45; }
       sat.shown = 0; sat.acc = 0; sat.fired = 0; sat.startAt = T + lead; sat.spoken = null;
-      if (b.text) { openBubble('say', '<p class="b-text"></p>', sat.el, sat); fitLine(b.text, sat.el); sfx.pop(); }
-      else sat.el.hidden = true;
+      if (b.text) { openSatelliteBubble('say', '<p class="b-text"></p>', sat); fitLine(b.text, sat.el); sfx.pop(); }
+      else sat.el.querySelector('.b-text')?.replaceChildren();
       continue;
     }
     const b = sat.beats[sat.i];
@@ -2005,46 +2020,65 @@ function stepSatellites(dt) {
       sat.holdUntil = T + (prefs.sayBubbleHoldSec || auto);
     }
   }
-  placeSatellites();
+  placeSatellites(dt);
+}
+
+/** 本帧的头部锚点:卫星只锚它,不锚任何跨时刻的矩形。 */
+const headOf = () => at()?.bubble ?? null;
+
+/** 主气泡在场时它真实的矩形,卫星只用来避让;不在场时为 null,卫星围绕头部摆放。 */
+function mainRectOf() {
+  return bubble.hidden ? null : bubbleRect();
+}
+
+/** 卫星缓动到位的速率:--motion-base 作时间常数,低动态档 approachShare 直接到位。 */
+let satRate = 0;
+const satelliteRate = () => satRate || (satRate = 1000 / cssMs(document.documentElement, '--motion-base', 200));
+
+/** 两个矩形是否相交;只贴边不算。 */
+const rectsOverlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** 该侧在主气泡(或头部)旁边放得下宽 w 的卫星,口径同 fitsRight 与左缘 8px。 */
+function besideFits(side, w, main, head) {
+  const edge = main ? (side === 'right' ? main.right : main.left) : head.x;
+  return side === 'right' ? fitsRight(w, edge + CONTROL_GAP, innerWidth) : edge - CONTROL_GAP - w >= 8;
 }
 
 /**
- * 主气泡的矩形:显示中现取实际值(bubbleRect,同帧同锚,顺带记下宽高);隐藏时按 place() 同款公式由当下
- * 头部锚点推出虚拟矩形——宽度用记下的主泡宽,没有时按状态气泡的最大宽,位置不取任何跨时刻坐标。
+ * 每帧重排,只用本帧的新鲜几何:卫星在它的一侧贴着主气泡底边(没有主气泡时贴着头部上方),该侧放不下
+ * 就向上堆叠,底边接主气泡顶边或头部上方,绝不盖住主气泡。left 与底边按 --motion-base 缓动,低动态档
+ * 瞬时到位,主气泡开合、移动、变宽时卫星不跳变。
  */
-function mainRectOf() {
-  if (!bubble.hidden) {
-    const r = bubbleRect();
-    mainBubbleSize = { w: r.width, h: r.height };
-    return r;
-  }
-  const a = at()?.bubble;
-  if (!a) return null;
-  const bw = mainBubbleSize?.w ?? Math.min(220 * prefs.bubbleSize, innerWidth - 20);
-  const left = clamp(a.x - bw / 2 + (at()?.facing ?? 1) * 26, 10, Math.max(10, innerWidth - bw - 10 - sideRoom(bubble)));
-  const bottom = a.y - 18 * prefs.bubbleSize;
-  return { left, right: left + bw, bottom, top: bottom - (mainBubbleSize?.h ?? 0) };
-}
-
-/** 每帧重排:与主气泡底边锚定同排并列(内容变高向上撑,同主气泡 setBottom),同侧第二颗的槽底下移一台阶;无锚可依时藏起。 */
-function placeSatellites() {
-  const r = mainRectOf();
-  const slotBottoms = { left: r?.bottom ?? 0, right: r?.bottom ?? 0 };
+function placeSatellites(dt = 0) {
+  const head = headOf(), main = mainRectOf();
+  const k = approachShare(satelliteRate(), dt);
+  const taken = main ? [main] : [];
   for (const sat of satellites) {
     const el = sat.el;
-    if (sat.dying) continue;
-    if (!r) { el.style.visibility = 'hidden'; continue; }
+    if (sat.dying || (sat.phase === 'thinking' && el.hidden)) continue;
+    if (!head) { el.style.visibility = 'hidden'; continue; }
     el.style.visibility = '';
     const bw = el.offsetWidth, bh = el.offsetHeight;
-    const step = 11 * prefs.bubbleSize + CONTROL_GAP;
-    const top = setBottom(el, slotBottoms[sat.side], bh);
-    slotBottoms[sat.side] = top + bh + step;
-    const left = clamp(sat.side === 'right' ? r.right + CONTROL_GAP : r.left - bw - CONTROL_GAP, 10, Math.max(10, innerWidth - bw - 10));
-    el.style.left = f(left) + 'px';
-    // 卫星坐在主气泡旁而非头部正上方,头部锚点几乎总在卫星横向范围之外:尾巴尖落底边直边上离锚点
-    // 最近的一点(tailAt 同主气泡 place() 的钳制;锚点在范围内时尖正对锚点),范围外时不再有更近的落点。
-    const headRel = (at()?.bubble.x ?? (r.left + r.right) / 2) - left;
-    el.style.setProperty('--tail', f(tailAt(bw, headRel, prefs.bubbleSize)) + 'px');
+    // 选边稳定:这一侧真的放不下、另一侧放得下时才换
+    if (!besideFits(sat.side, bw, main, head) && besideFits(otherSide(sat.side), bw, main, head)) sat.side = otherSide(sat.side);
+    const beside = besideFits(sat.side, bw, main, head);
+    const left = beside
+      ? (sat.side === 'right' ? (main?.right ?? head.x) + CONTROL_GAP : (main?.left ?? head.x) - CONTROL_GAP - bw)
+      : clamp(head.x - bw / 2, 8, Math.max(8, innerWidth - bw - 8));
+    let bottom = beside ? (main?.bottom ?? head.y - 18 * prefs.bubbleSize) : (main?.top ?? head.y) - CONTROL_GAP;
+    let rect = { left, right: left + bw, top: bottom - bh, bottom };
+    for (let over = taken.find((r) => rectsOverlap(rect, r)); over; over = taken.find((r) => rectsOverlap(rect, r))) {
+      bottom = over.top - CONTROL_GAP;
+      rect = { left, right: left + bw, top: bottom - bh, bottom };
+    }
+    taken.push(rect);
+    if (!sat.placed) { sat.x = left; sat.bottom = bottom; sat.placed = true; }
+    else { sat.x += (left - sat.x) * k; sat.bottom += (bottom - sat.bottom) * k; }
+    setBottom(el, sat.bottom, bh);
+    el.style.left = f(sat.x) + 'px';
+    // 卫星坐在主气泡旁而非头部正上方,头部锚点常在卫星横向范围之外:尾巴尖落底边直边上离锚点最近
+    // 的一点(tailAt 同主气泡 place() 的钳制;锚点在范围内时尖正对锚点),范围外时不再有更近的落点。
+    el.style.setProperty('--tail', f(tailAt(bw, head.x - sat.x, prefs.bubbleSize)) + 'px');
   }
 }
 

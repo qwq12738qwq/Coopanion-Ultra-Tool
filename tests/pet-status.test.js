@@ -9,7 +9,7 @@ import { sameLook as realSameLook } from '../packages/cortico-world-desktop-pet/
 import { restyle, springSize, swapIn, swapOut } from '../packages/cortico-world-desktop-pet/web/swap-motion.js';
 import { tipOf, tipWithoutNote } from '../packages/cortico-world-desktop-pet/web/hints.js';
 import { motionLevel, setMotionChoice, watchMotion } from '../packages/cortico-world-desktop-pet/web/motion-level.js';
-import { cssMs, growFrom } from '../packages/cortico-world-desktop-pet/web/motion-frames.js';
+import { approachShare, cssMs, growFrom } from '../packages/cortico-world-desktop-pet/web/motion-frames.js';
 import { showHide } from '../packages/cortico-world-desktop-pet/web/show-hide.js';
 
 const WEB = new URL('../packages/cortico-world-desktop-pet/web/', import.meta.url);
@@ -58,9 +58,9 @@ function page({ host = false, hash = '', speech = {}, sfx = {}, fetchLooks = asy
     SIZE, scaleSlider, sizeEcho, restyle, springSize, swapIn, swapOut,
     // hover hints (hints.js) are not what these tests look at
     mountHints() {}, tipOf, tipWithoutNote,
-    motionLevel, setMotionChoice, watchMotion, cssMs, growFrom, showHide,
+    motionLevel, setMotionChoice, watchMotion, approachShare, cssMs, growFrom, showHide,
   };
-  win.eval(`const { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine, linked, COO_CSS, mini, normalizeSkin, skinCss, createSfx, createSpeech, textSteps, loadBody, t, language, useLanguage, lightWall, dressFloor, modeButton, glowColor, setGlow, bindAppearance, announcePainted, createMic, runFrames, fetchLooks, lookAvailable, lookPicture, sameLook, SIZE, scaleSlider, sizeEcho, restyle, springSize, swapIn, swapOut, mountHints, tipOf, tipWithoutNote, motionLevel, setMotionChoice, watchMotion, cssMs, growFrom, showHide } = window.deps;\n${source}\nbody = window.deps.body; window.page = { onOrder, openInput, openMenu, closeMenu, closeBubble, stepLend, clicksPass, stepWheel, stepSlider, stepTools, stepFade, setBottom, cursor, step: (dt) => { T += dt; stepDialog(dt); stepTalkRead(dt); stepLines(); stepStatus(); stepSatellites(dt); layout(dt); }, interactive: () => bubble.matches(UI_SELECTOR), lines: () => lines, overUi: (el) => el.matches(UI_SELECTOR), REPLIED_FADE, UNANSWERED_FADE, MAX_LINES, LINE_FADE };`);
+  win.eval(`const { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine, linked, COO_CSS, mini, normalizeSkin, skinCss, createSfx, createSpeech, textSteps, loadBody, t, language, useLanguage, lightWall, dressFloor, modeButton, glowColor, setGlow, bindAppearance, announcePainted, createMic, runFrames, fetchLooks, lookAvailable, lookPicture, sameLook, SIZE, scaleSlider, sizeEcho, restyle, springSize, swapIn, swapOut, mountHints, tipOf, tipWithoutNote, motionLevel, setMotionChoice, watchMotion, approachShare, cssMs, growFrom, showHide } = window.deps;\n${source}\nbody = window.deps.body; window.page = { onOrder, openInput, openMenu, closeMenu, closeBubble, stepLend, clicksPass, stepWheel, stepSlider, stepTools, stepFade, setBottom, cursor, step: (dt) => { T += dt; stepDialog(dt); stepTalkRead(dt); stepLines(); stepStatus(); stepSatellites(dt); layout(dt); }, interactive: () => bubble.matches(UI_SELECTOR), lines: () => lines, overUi: (el) => el.matches(UI_SELECTOR), REPLIED_FADE, UNANSWERED_FADE, MAX_LINES, LINE_FADE };`);
   return { ...win.page, bubble: win.document.querySelector('#bubble'), bodyChanges, doc: win.document, sockets, win };
 }
 
@@ -258,7 +258,7 @@ describe('a reminder satellite beside the main bubble', () => {
     expect(sat.style.top).toBe('auto');
   });
 
-  it('puts a right satellite tail at the bottom-edge point closest to the head anchor when the pet stands near the left edge', () => {
+  it('puts a satellite beside the head when the main bubble is closed, not around a remembered main rect', () => {
     const p = page();
     sized(p);
     p.win.deps.body.layout.bubble.x = 160;
@@ -267,13 +267,15 @@ describe('a reminder satellite beside the main bubble', () => {
     expect(sat).toBeTruthy();
     for (let i = 0; i < 3; i++) p.step(.1);
     const g = geometry(sat);
-    // the virtual main rect is centred on the anchor (86..306 with the remembered width 220), satellite right of it
-    expect(g.left).toBe(306);
+    // 头部在左缘:右边放得下,气泡贴着头部右上方;left 由头部 x 现算,与任何记住的主泡宽高无关
+    expect(g.left).toBe(170);
     expect(160 - g.left).toBeLessThan(0);
-    // anchor left of the satellite: closest point is the 29px limit from its left edge, 175px away
+    // anchor left of the satellite: closest point is the 29px limit from its left edge, 39px away
     expect(g.tail).toBe(29);
     expect(g.tailPct).toBeCloseTo(29 / 220);
-    expect((g.left + g.tail) - 160).toBe(175);
+    expect((g.left + g.tail) - 160).toBe(39);
+    expect(parseFloat(sat.style.bottom)).toBe(p.win.innerHeight - (400 - 18));
+    expect(sat.style.top).toBe('auto');
   });
 
   it('shows the priority sender words in a thinking satellite, and the thinking label without them', () => {
@@ -324,6 +326,133 @@ describe('a reminder satellite beside the main bubble', () => {
     for (let i = 0; i < 20 && p.doc.querySelectorAll('#satellites > *').length > 1; i++) p.step(.5);
     expect(p.doc.querySelectorAll('#satellites > *')).toHaveLength(1);
     expect(p.doc.querySelector('#satellites > *').querySelector('.status-text').textContent).toContain('two');
+  });
+
+  it('eases a satellite to its new place when the main bubble closes, instead of jumping', () => {
+    const p = page();
+    sized(p);
+    p.bubble.getBoundingClientRect = () => ({ left: 376, right: 676, top: 320, bottom: 400 });
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: 'main line' }] });
+    for (let i = 0; i < 4; i++) p.step(.1);
+    p.onOrder({ t: 'satellite', phase: 'thinking' });
+    const sat = p.doc.querySelector('#satellites > *');
+    expect(parseFloat(sat.style.left)).toBe(146);
+    expect(parseFloat(sat.style.bottom)).toBe(p.win.innerHeight - 400);
+    p.closeBubble();
+    // 主气泡关掉后的目标:贴着头部左侧(500-10-220)上方(400-18)
+    p.step(.1);
+    const x1 = parseFloat(sat.style.left), b1 = parseFloat(sat.style.bottom);
+    expect(x1).toBeGreaterThan(146);
+    expect(x1).toBeLessThan(270);
+    expect(b1).toBeGreaterThan(p.win.innerHeight - 400);
+    expect(b1).toBeLessThan(p.win.innerHeight - 382);
+    p.step(.1);
+    const x2 = parseFloat(sat.style.left), b2 = parseFloat(sat.style.bottom);
+    expect(x2).toBeGreaterThan(x1);
+    expect(270 - x2).toBeLessThan(270 - x1);
+    expect(b2).toBeGreaterThan(b1);
+    for (let i = 0; i < 30; i++) p.step(.1);
+    expect(parseFloat(sat.style.left)).toBe(270);
+    expect(parseFloat(sat.style.bottom)).toBe(p.win.innerHeight - 382);
+  });
+
+  it('speaks on the thinking satellite it belongs to, keeping the element, the side and the satellite class', () => {
+    const p = page();
+    sized(p);
+    p.bubble.getBoundingClientRect = () => ({ left: 376, right: 676, top: 320, bottom: 400 });
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: 'main line' }] });
+    for (let i = 0; i < 4; i++) p.step(.1);
+    p.onOrder({ t: 'satellite', phase: 'thinking' });
+    const thinking = p.doc.querySelector('#satellites > *');
+    expect(parseFloat(thinking.style.left)).toBe(146);
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'reminder line' }] });
+    p.step(.01);
+    const speaking = p.doc.querySelector('#satellites > *');
+    expect(speaking).toBe(thinking);
+    expect(speaking.classList.contains('satellite')).toBe(true);
+    expect(speaking.classList.contains('say')).toBe(true);
+    // 同一侧:仍在主气泡左边,没有跳到右边
+    expect(parseFloat(speaking.style.left)).toBe(146);
+    expect(p.doc.querySelectorAll('#satellites > *')).toHaveLength(1);
+  });
+
+  it('keeps a satellite element on a beat with no text, clearing only its words', () => {
+    const p = page();
+    sized(p);
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'hi' }, {}] });
+    p.step(.01);
+    p.step(.5);
+    const sat = p.doc.querySelector('#satellites > *');
+    expect(sat.querySelector('.b-text').textContent).toBe('hi');
+    p.step(1);
+    expect(sat.hidden).toBe(false);
+    expect(sat.querySelector('.b-text').textContent).toBe('');
+    expect(p.doc.querySelector('#satellites > *')).toBe(sat);
+  });
+
+  it('does not push a speaking satellite out at the cap, only a thinking one', () => {
+    const p = page();
+    sized(p);
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'one' });
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'two' });
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'first' }] });
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'second' }] });
+    p.step(.01);
+    const sats = [...p.doc.querySelectorAll('#satellites > *')];
+    expect(sats).toHaveLength(2);
+    expect(sats.every((el) => !el.classList.contains('fading'))).toBe(true);
+    // 两颗都在发言:再来一条思考通知也不挤掉它们
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'three' });
+    const after = [...p.doc.querySelectorAll('#satellites > *')];
+    expect(after).toHaveLength(3);
+    expect(after.slice(0, 2).every((el) => !el.classList.contains('fading'))).toBe(true);
+  });
+
+  it('hides a thinking satellite after its idle time and gives the late speech the same element', () => {
+    const p = page();
+    sized(p);
+    p.onOrder({ t: 'satellite', phase: 'thinking' });
+    const sat = p.doc.querySelector('#satellites > *');
+    for (let i = 0; i < 605; i++) p.step(1);
+    expect(sat.hidden).toBe(true);
+    expect(p.doc.querySelector('#satellites > *')).toBe(sat);
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'late' }] });
+    expect(sat.hidden).toBe(false);
+    p.step(.01);
+    expect(p.doc.querySelector('#satellites > *')).toBe(sat);
+    expect(sat.classList.contains('say')).toBe(true);
+  });
+
+  it('leaves a retired satellite fading while the next speech shows', () => {
+    const p = page();
+    sized(p);
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'one' });
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'two' });
+    const [first, second] = [...p.doc.querySelectorAll('#satellites > *')];
+    first.dispatchEvent(new p.win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(first.classList.contains('fading')).toBe(true);
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: 'next' }] });
+    expect(first.classList.contains('fading')).toBe(true);
+    p.step(.01);
+    expect(first.classList.contains('fading')).toBe(true);
+    expect(second.classList.contains('say')).toBe(true);
+  });
+
+  it('keeps each satellite on the side it was made with as the main bubble opens and closes', () => {
+    const p = page();
+    sized(p);
+    p.bubble.getBoundingClientRect = () => ({ left: 376, right: 676, top: 320, bottom: 400 });
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: 'main line' }] });
+    for (let i = 0; i < 4; i++) p.step(.1);
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'one' });
+    p.onOrder({ t: 'satellite', phase: 'thinking', text: 'two' });
+    const sats = [...p.doc.querySelectorAll('#satellites > *')];
+    // 两颗都按几何选在主气泡左边,第二颗不因第一颗占了左边而换到右边
+    expect(sats.map((el) => parseFloat(el.style.left))).toEqual([146, 146]);
+    p.closeBubble();
+    for (let i = 0; i < 40; i++) p.step(.1);
+    // 主气泡关掉后两侧都放得下:仍留在左边(头部左侧 270),没有按占用数重选
+    expect(sats.map((el) => parseFloat(el.style.left))).toEqual([270, 270]);
   });
 });
 
