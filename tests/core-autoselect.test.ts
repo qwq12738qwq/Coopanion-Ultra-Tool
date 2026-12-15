@@ -3,13 +3,26 @@
  * llm 路由包装——按模式顺序经 providers.bind 取目标、spec 改写、达阈值透明顺延、空顺序直通。
  * 供应商客户端是假的；真实端点行为由 provider-coo 的矩阵测试与真实 Core 验收覆盖。
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { Core } from 'cortico/core/core.ts';
 import { GenerationError, type Generation, type ResponseClient } from 'cortico/core/generation.ts';
 import type { CoreConfig } from 'cortico/core/types.ts';
+import { createBot, type Bot, type BotDefinition } from 'cortico/bot.ts';
+import { loadDeployment } from 'cortico/deploy.ts';
+import { loadExtensions } from 'cortico/extensions.ts';
+import { withWorlds, type WorldDefinition } from 'cortico/world.ts';
+import { CONSOLE } from 'cortico/worlds/console/definition.ts';
+import { record } from 'cortico/protocol/open-responses/context.ts';
+import { responseRequest } from 'cortico/protocol/open-responses/context-helpers.ts';
 import {
   AUTOSELECT_DEFAULT_PROBE_SEC, installAutoSelect, readAutoSelectConfig,
 } from '../core/autoselect.ts';
+
+const CORTICO = resolve(import.meta.dirname, '../vendor/cortico');
 
 const origin = (name: string) => ({ instance: name, module: 'fake', model: 'm', compatibilityDomain: name });
 const answered = (name: string, model: string): Generation => ({
@@ -117,5 +130,133 @@ describe('installAutoSelect', () => {
     } finally {
       handle.stop();
     }
+  });
+});
+
+/**
+ * 真实路径集成：真 Core（createBot + 真 ProviderRegistry + 真 HTTP 传输）挂两个本地假端点，
+ * 断言在端点（provider respond 层）收到的请求，而不是选择器内部状态。
+ * 请求从主循环持有的同一个 llm 对象发出（`loop.d.llm`，先断言它与 `core.llm` 同一引用）。
+ */
+describe('installAutoSelect on a real Core', () => {
+  interface Stub { url: string; hits: number; failStatus: number | null; close(): void }
+  const stub = async (): Promise<Stub> => {
+    const s: Stub = { url: '', hits: 0, failStatus: null, close: () => {} };
+    const server: Server = createServer(async (req, res) => {
+      for await (const _ of req) { /* drain */ }
+      s.hits++;
+      // retry-after 0 keeps the transport's own 500 retries instant.
+      if (s.failStatus !== null) { res.writeHead(s.failStatus, { 'content-type': 'application/json', 'retry-after': '0' }).end(JSON.stringify({ error: { message: 'stub boom' } })); return; }
+      // The loop always streams (onEvent), so the answer is an SSE sequence: created, then completed.
+      const base = { id: 'resp_1', object: 'response', model: 'stub-model', created_at: 1, output: [] };
+      const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created', sequence_number: 1, response: { ...base, status: 'in_progress' } })}\n\n`);
+      res.write(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', sequence_number: 2, response: { ...base, status: 'completed', usage } })}\n\n`);
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    s.url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+    s.close = () => server.close();
+    return s;
+  };
+
+  let dir: string;
+  let bot: Bot<CoreConfig>;
+  let a: Stub;
+  let b: Stub;
+  const modeRef: { mode: 'dev' | 'normal' } = { mode: 'normal' };
+  let loaded: ReturnType<typeof loadDeployment<CoreConfig>>;
+  let counter = 0;
+  /** The companion group as the WebUI would write it; the bare cormini deployment starts without one. */
+  const companion = (): Record<string, unknown> =>
+    ((loaded.config as unknown as { companion?: Record<string, unknown> }).companion ??= {});
+
+  /** One request through the object the main loop calls, as the loop calls it. */
+  const ask = async () => {
+    const spec = loaded.config.providers.a!.spec!;
+    const request = responseRequest(spec, [record({ type: 'message', role: 'user', content: `ping ${++counter}` })]);
+    const loopLlm = (bot.core.loop as unknown as { d: { llm: ResponseClient } }).d.llm;
+    return loopLlm.respond(request, { nativeSpec: spec, onEvent: () => {} });
+  };
+
+  beforeAll(async () => {
+    a = await stub();
+    b = await stub();
+    dir = mkdtempSync(join(tmpdir(), 'coo-autoselect-core-'));
+    for (const [name, url] of [['a', a.url], ['b', b.url]] as const) {
+      mkdirSync(join(dir, 'providers', name), { recursive: true });
+      writeFileSync(join(dir, 'providers', name, 'config.json'), JSON.stringify({ kind: 'openai-responses-compat', baseUrl: url, spec: { model: `model-${name}`, thinking: false } }));
+    }
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ activeProvider: 'a' }));
+    const cormini = (await import(join(CORTICO, 'bots', 'cormini', 'index.ts'))).default as BotDefinition<CoreConfig>;
+    const definition = withWorlds({ ...cormini, declares: [...(cormini.declares ?? []), CONSOLE.id] }, [CONSOLE] as WorldDefinition[]);
+    loaded = loadDeployment(definition, dir, CORTICO);
+    loaded.config.web.port = 0;
+    process.env.CORTICO_EXTENSIONS_DIR = join(dir, 'extensions');
+    const extensions = await loadExtensions(CORTICO, { reserved: [CONSOLE.id] });
+    bot = createBot(loaded, definition, { extensions });
+    bot.core.bus.setPaused(true);
+    await bot.start();
+    installAutoSelect(bot.core, loaded.config, modeRef, { port: () => null, password: () => '' });
+  }, 60000);
+
+  afterAll(async () => {
+    await bot?.stop();
+    a?.close();
+    b?.close();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('the wrapped llm is the very object the main loop calls', () => {
+    expect((bot.core.loop as unknown as { d: { llm: ResponseClient } }).d.llm).toBe(bot.core.llm);
+  });
+
+  it('order [B, A] with the switch on sends the request to B, fails over to A, and the switch off returns to the manual active A', async () => {
+    companion().autoSelectEnabled = true;
+    companion().autoSelectNormalOrder = 'b,a';
+    const first = await ask();
+    expect(first.origin.instance).toBe('b');
+    expect(b.hits).toBe(1);
+    expect(a.hits).toBe(0);
+
+    // B 整次失败（retryAttempts 缺省 0，重试耗尽）后同请求顺延到 A
+    b.failStatus = 500;
+    const second = await ask();
+    expect(second.origin.instance).toBe('a');
+    expect(a.hits).toBe(1);
+    expect(b.hits).toBeGreaterThan(1);
+
+    // 开关关：完全按手动当前端点 A，B 不再收到请求
+    const bHits = b.hits;
+    companion().autoSelectEnabled = false;
+    const third = await ask();
+    expect(third.origin.instance).toBe('a');
+    expect(a.hits).toBe(2);
+    expect(b.hits).toBe(bHits);
+  });
+
+  it('an endpoint fault (401) on the first provider also fails over to the next', async () => {
+    companion().autoSelectEnabled = true;
+    companion().autoSelectNormalOrder = 'b,a';
+    b.failStatus = 401;
+    const bHits = b.hits;
+    const aHits = a.hits;
+    const out = await ask();
+    expect(out.origin.instance).toBe('a');
+    expect(b.hits).toBeGreaterThan(bHits);
+    expect(a.hits).toBe(aHits + 1);
+    b.failStatus = null;
+    companion().autoSelectEnabled = false;
+  });
+
+  it('the switch on with an empty order falls back to the manual active provider', async () => {
+    companion().autoSelectEnabled = true;
+    companion().autoSelectNormalOrder = '';
+    const bHits = b.hits;
+    const out = await ask();
+    expect(out.origin.instance).toBe('a');
+    expect(b.hits).toBe(bHits);
+    companion().autoSelectEnabled = false;
   });
 });

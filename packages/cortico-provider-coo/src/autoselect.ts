@@ -100,9 +100,16 @@ interface ProviderHealth {
   nextProbeAtMs: number | null;
 }
 
-/** 一次可计数的供应商失败：传输断开（0）、限流（429）与服务端错误（5xx），与供应商层重试同口径。 */
+/**
+ * 一次归咎于该供应商、可顺延的失败：传输断开（0）、限流（429）与服务端错误（5xx），
+ * 以及端点自身配置故障（401/403 密钥、404 模型或地址）。前一类与供应商层重试同口径；
+ * 后一类上游不重试，但换一个供应商通常就能继续，故同样标记失效顺延而不是直接抛回上层。
+ * 400/413 等请求内容类错误、上下文超限与中断不在此列：换供应商不会让请求本身变得可接受。
+ */
 export function isAutoSelectFailure(err: unknown): boolean {
-  return err instanceof GenerationError && (err.status === 0 || err.status === 429 || err.status >= 500);
+  if (!(err instanceof GenerationError)) return false;
+  const { status } = err;
+  return status === 0 || status === 401 || status === 403 || status === 404 || status === 429 || status >= 500;
 }
 
 /** 逗号串解析为供应商名列表：去空白、丢空项、按首次出现去重；非字符串读为空列表。 */

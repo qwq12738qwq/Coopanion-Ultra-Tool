@@ -97,14 +97,18 @@ export function mountAutoSelect(ctx: Pick<PageContext, 'root' | 'ui' | 'signal'>
     },
   });
   // 主开关：乐观更新页面读数并写入后端，失败回正开关与读数并提示一行。
+  // 打开时若当前模式的后端顺序还是空的，把页面显示的顺序一并写入：列表看起来已排好，
+  // 只开开关不写顺序会让自动选择静默不接管（回落手动端点）。
   const autoSwitch = ui.checkbox(S.enabledLabel, {
     checked: false,
     onChange: (on) => {
       const prev = autoEnabled;
       autoEnabled = on;
+      const seedKey = state && on && !orderLive[state.mode] ? (state.mode === 'dev' ? DEV_ORDER_KEY : NORMAL_ORDER_KEY) : null;
+      if (seedKey && state) orderLive[state.mode] = state.modes[state.mode].order.length > 0;
       paint(false);
       switchPending = true;
-      void setConfig(AUTOSELECT_GROUP, { [ENABLED_KEY]: on }, { signal })
+      void setConfig(AUTOSELECT_GROUP, { [ENABLED_KEY]: on, ...(seedKey && state ? { [seedKey]: state.modes[state.mode].order.join(',') } : {}) }, { signal })
         .then(() => { switchPending = false; if (!signal.aborted) notice(null); })
         .catch((err: unknown) => {
           switchPending = false;

@@ -965,6 +965,13 @@ describe('provider page tabs', () => {
     // 全局阈值控件已删：无阈值输入行，代之以静态重试次数说明行。
     expect(pane.querySelector('.autoselect-threshold-field')).toBeNull();
     expect(pane.querySelector('.autoselect-retry-note')?.textContent.length).toBeGreaterThan(0);
+    // 打开主开关且后端顺序为空时，把页面显示的顺序一并写入，自动选择才不会静默不接管。
+    const before = calls.filter(call => call.url === '/api/config').length;
+    pane.querySelector('.autoselect-controls .check input[type=checkbox]').click();
+    await flush(60);
+    const writes = calls.filter(call => call.url === '/api/config').slice(before);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toEqual({ group: 'companion', values: { 'companion.autoSelectEnabled': true, 'companion.autoSelectNormalOrder': 'a,b,c' } });
   });
 });
 
