@@ -231,7 +231,7 @@ describe('MCP 协议：stderr 尾部', () => {
 });
 
 describe('MCP 协议：pet/notify', () => {
-  it('合法通知回调收到清洗后参数：非法 level 回落 message，超长 text 与 key 截断', async () => {
+  it('合法通知回调收到清洗后参数：未知 level（含原 urgent）回落 message，超长 text 与 key 截断', async () => {
     const received: McpNotify[] = [];
     const connection = script(notifyScript([
       notifyLine({ text: 'hello notice', level: 'urgent', key: 'k1' }),
@@ -240,7 +240,7 @@ describe('MCP 协议：pet/notify', () => {
     ]), { onNotify: (n) => received.push(n) });
     await connection.start();
     await expect.poll(() => received.length).toBe(3);
-    expect(received[0]).toEqual({ text: 'hello notice', level: 'urgent', key: 'k1' });
+    expect(received[0]).toEqual({ text: 'hello notice', level: 'message', key: 'k1' });
     expect(received[1]).toEqual({ text: 'second', level: 'message', key: 'k'.repeat(PET_NOTIFY_KEY_MAX) });
     expect(received[2]).toEqual({ text: 'x'.repeat(PET_NOTIFY_TEXT_MAX), level: 'message' });
   });

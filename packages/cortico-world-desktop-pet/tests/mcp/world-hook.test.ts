@@ -536,18 +536,18 @@ describe('MCP 主动通知（pet/notify → pushDeferred）', () => {
     expect(text).not.toContain('dropped twin');
   });
 
-  it('info 登记为 piggyback，urgent 登记为 flush', async () => {
+  it('info 登记为 piggyback，未知/原 urgent level 规范为 message 后登记为 debounce', async () => {
     const { host, send } = await notifyWorld();
     send({ text: 'background item', level: 'info' });
-    send({ text: 'pressing item', level: 'urgent' }, 'other');
+    send({ text: 'pressing item', level: 'urgent' as unknown as McpNotify['level'] }, 'other');
     expect(host.deferred).toHaveLength(2);
     expect(host.deferred[0]).toMatchObject({
       opts: { trigger: 'piggyback' },
       spec: { senderKey: 'mcp-notice:fixture', meta: { service: 'fixture', level: 'info' } },
     });
     expect(host.deferred[1]).toMatchObject({
-      opts: { trigger: 'flush' },
-      spec: { senderKey: 'mcp-notice:other', meta: { service: 'other', level: 'urgent' } },
+      opts: { trigger: 'debounce' },
+      spec: { senderKey: 'mcp-notice:other', meta: { service: 'other', level: 'message' } },
     });
   });
 

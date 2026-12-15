@@ -113,14 +113,15 @@ interface Pending {
 
 /**
  * One `pet/notify` params value as a notification, or null when it carries no usable text:
- * `text` must be a non-blank string and is cut at `PET_NOTIFY_TEXT_MAX`; an unknown or missing
- * `level` falls back to `message`; a non-string or empty `key` is left off, a long one is cut.
+ * `text` must be a non-blank string and is cut at `PET_NOTIFY_TEXT_MAX`; only `info`/`message`
+ * are accepted as level and an unknown or missing value (including the former `urgent`) falls
+ * back to `message`; a non-string or empty `key` is left off, a long one is cut.
  */
 function petNotifyOf(params: unknown): McpNotify | null {
   if (!params || typeof params !== 'object') return null;
   const p = params as Record<string, unknown>;
   if (typeof p.text !== 'string' || !p.text.trim()) return null;
-  const level: McpNotifyLevel = p.level === 'info' || p.level === 'message' || p.level === 'urgent' ? p.level : 'message';
+  const level: McpNotifyLevel = p.level === 'info' || p.level === 'message' ? p.level : 'message';
   const key = typeof p.key === 'string' && p.key !== '' ? p.key.slice(0, PET_NOTIFY_KEY_MAX) : undefined;
   return { text: p.text.slice(0, PET_NOTIFY_TEXT_MAX), level, ...(key !== undefined ? { key } : {}) };
 }

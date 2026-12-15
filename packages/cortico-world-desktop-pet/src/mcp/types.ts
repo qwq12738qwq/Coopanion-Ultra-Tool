@@ -120,8 +120,8 @@ export interface McpServiceState {
 /** 注册或注销的结果；失败只带原因，不抛错。 */
 export type McpResult = { ok: true; service: McpServiceState } | { ok: false; reason: string };
 
-/** `pet/notify` 通知的等级：info 随批投递，message 合批唤醒，urgent 立即投递。 */
-export type McpNotifyLevel = 'info' | 'message' | 'urgent';
+/** `pet/notify` 通知的等级：info 随批投递，message 合批唤醒；未知值（含曾有的 urgent）一律按 message 处理。 */
+export type McpNotifyLevel = 'info' | 'message';
 
 /**
  * 一条清洗后的 `pet/notify` 通知：`text` 即服务原稿（已截断），`level` 缺省或非法时已回落

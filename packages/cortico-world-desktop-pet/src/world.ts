@@ -170,7 +170,7 @@ const MCP_NOTICE_TYPE = 'desktop-pet.mcp-notice';
 const MCP_NOTICE_KEEP = 5;
 /** The delivery trigger each notify level registers its deferred event with. */
 const MCP_NOTICE_TRIGGERS: Readonly<Record<McpNotifyLevel, TriggerMode>> = {
-  info: 'piggyback', message: 'debounce', urgent: 'flush',
+  info: 'piggyback', message: 'debounce',
 };
 /** One service's notices since the last render drained them. */
 interface PendingMcpNotices {
@@ -2613,11 +2613,13 @@ export class DesktopPetWorld implements World {
    * One service's own `pet/notify`, accumulated per service until a render drains it: the latest
    * `MCP_NOTICE_KEEP` texts roll, the total keeps counting, and a repeated `key` within the
    * pending batch is counted once. The first notice of a service and level registers one deferred
-   * event; further notices of that pair ride on its render instead of registering again.
+   * event; further notices of that pair ride on its render instead of registering again. Unknown
+   * levels (including the former `urgent`) fall back to `message` so delivery never escalates.
    */
   private onMcpNotify(serviceId: string, notify: McpNotify): void {
     const host = this.host;
     if (!host) return;
+    const level: McpNotifyLevel = notify.level === 'info' ? 'info' : 'message';
     let bucket = this.mcpNotices.get(serviceId);
     if (!bucket) {
       bucket = { name: serviceId, texts: [], keys: new Set(), total: 0 };
@@ -2631,16 +2633,16 @@ export class DesktopPetWorld implements World {
     bucket.texts.push(notify.text);
     if (bucket.texts.length > MCP_NOTICE_KEEP) bucket.texts.shift();
     bucket.total += 1;
-    const armedKey = `${serviceId}:${notify.level}`;
+    const armedKey = `${serviceId}:${level}`;
     if (this.mcpNoticeArmed.has(armedKey)) return;
     this.mcpNoticeArmed.add(armedKey);
     try {
       host.pushDeferred({
         type: MCP_NOTICE_TYPE,
         senderKey: `mcp-notice:${serviceId}`,
-        meta: { service: serviceId, level: notify.level },
+        meta: { service: serviceId, level },
         render: () => this.renderMcpNotices(serviceId, armedKey),
-      }, { trigger: MCP_NOTICE_TRIGGERS[notify.level] });
+      }, { trigger: MCP_NOTICE_TRIGGERS[level] });
     } catch (err) {
       this.mcpNoticeArmed.delete(armedKey);
       this.log?.warn(`MCP 通知没能登记:${(err as Error).message}`);

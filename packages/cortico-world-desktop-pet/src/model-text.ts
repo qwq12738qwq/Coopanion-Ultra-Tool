@@ -84,7 +84,7 @@ const MCP_PROTOCOL_NOTE = [
   '    if (reply) process.stdout.write(JSON.stringify(reply) + \'\\n\');',
   '  }',
   '});',
-  'Wake the conversation with an id-less `pet/notify`: {"method":"pet/notify","params":{"text":"…"}}; `level`/`key` optional.',
+  'Wake the conversation with an id-less `pet/notify`: {"method":"pet/notify","params":{"text":"…"}}; `level` info|message, `key` optional.',
   'Send the wording to relay in `text` before marking it seen; only new external items.',
 ].join('\n');
 

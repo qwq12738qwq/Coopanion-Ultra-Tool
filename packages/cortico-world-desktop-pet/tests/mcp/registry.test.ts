@@ -426,7 +426,7 @@ describe('注册表：通知转发', () => {
       transport: { kind: 'stdio', command: process.execPath, args: [SERVER, '--notify', JSON.stringify(params)] },
     });
     writeRecords(dir, [
-      notifying('alpha', 'Alpha', { text: 'alpha news', level: 'urgent', key: 'a1' }),
+      notifying('alpha', 'Alpha', { text: 'alpha news', level: 'message', key: 'a1' }),
       notifying('beta', 'Beta', { text: 'beta news', level: 'info' }),
     ]);
     const seen: Array<[string, McpNotify]> = [];
@@ -434,7 +434,7 @@ describe('注册表：通知转发', () => {
     await registry.start();
     await expect.poll(() => seen.length).toBe(2);
     expect([...seen].sort((a, b) => a[0].localeCompare(b[0]))).toEqual([
-      ['alpha', { text: 'alpha news', level: 'urgent', key: 'a1' }],
+      ['alpha', { text: 'alpha news', level: 'message', key: 'a1' }],
       ['beta', { text: 'beta news', level: 'info' }],
     ]);
   });
