@@ -116,6 +116,35 @@ describe('Coo Pet Provider', () => {
     await expect(instance.client.respond(request, {})).rejects.toThrow();
   }, 30_000);
 
+  /** A stub server that answers `status` to every request. */
+  async function statusStub(status: number): Promise<{ url: string; seen: string[] }> {
+    const seen: string[] = [];
+    server = createServer(async (req, res) => {
+      for await (const _ of req) { /* drain */ }
+      seen.push(req.url ?? '');
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: `status ${status}` } }));
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    return { url: `http://127.0.0.1:${(server!.address() as { port: number }).port}`, seen };
+  }
+
+  it('a persistent 429 is retried by the transport itself before the provider layer counts it', async () => {
+    const { url, seen } = await statusStub(429);
+    const instance = COO.create('deepseek', entry({ baseUrl: url }), host() as never);
+    const request = { model: 'deepseek-flash', input: [] } as unknown as Request;
+    await expect(instance.client.respond(request, {})).rejects.toThrow();
+    // 传输层自己的 4 次尝试(退避 1s/4s/10s);retryAttempts 在其上再乘一层
+    expect(seen).toHaveLength(4);
+  }, 60_000);
+
+  it('retryAttempts: a 401 is not retried, whatever the count', async () => {
+    const { url, seen } = await statusStub(401);
+    const instance = COO.create('deepseek', entry({ baseUrl: url, options: { retryAttempts: 2 } }), host() as never);
+    const request = { model: 'deepseek-flash', input: [] } as unknown as Request;
+    await expect(instance.client.respond(request, {})).rejects.toThrow();
+    expect(seen).toHaveLength(1);
+  }, 30_000);
+
   it('passes the provider dry mount', () => {
     const report = dryMountProvider(COO, { scratchDir: mkdtempSync(join(tmpdir(), 'ds-dry-')) });
     expect(report.failures).toEqual([]);
