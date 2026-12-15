@@ -9,6 +9,8 @@ name: release
 on:
   push:
     tags: ['v*']
+  # manual runs build and upload the artifacts on the run itself; the publish and Steam jobs stay tag-only
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -109,6 +111,7 @@ jobs:
 
   publish:
     needs: [build, check-win-arm64]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -142,7 +145,7 @@ jobs:
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest --notes-file "$notes"
 
   steam-build:
-    if: vars.STEAM_APP_ID != ''
+    if: github.event_name == 'push' && vars.STEAM_APP_ID != ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
