@@ -61,6 +61,9 @@ function page({ host = false, hash = '', speech = {}, sfx = {}, fetchLooks = asy
     motionLevel, setMotionChoice, watchMotion, approachShare, cssMs, growFrom, showHide,
   };
   win.eval(`const { applyTheme, balancedWidth, clamp, CONTROL_GAP, f, fitsRight, holdControls, ICONS, layBeside, previewFit, shrinkToBox, TAIL_EDGE, tailAt, tailLine, linked, COO_CSS, mini, normalizeSkin, skinCss, createSfx, createSpeech, textSteps, loadBody, t, language, useLanguage, lightWall, dressFloor, modeButton, glowColor, setGlow, bindAppearance, announcePainted, createMic, runFrames, fetchLooks, lookAvailable, lookPicture, sameLook, SIZE, scaleSlider, sizeEcho, restyle, springSize, swapIn, swapOut, mountHints, tipOf, tipWithoutNote, motionLevel, setMotionChoice, watchMotion, approachShare, cssMs, growFrom, showHide } = window.deps;\n${source}\nbody = window.deps.body; window.page = { onOrder, openInput, openMenu, closeMenu, closeBubble, stepLend, clicksPass, stepWheel, stepSlider, stepTools, stepFade, setBottom, cursor, step: (dt) => { T += dt; stepDialog(dt); stepTalkRead(dt); stepLines(); stepStatus(); stepSatellites(dt); layout(dt); }, interactive: () => bubble.matches(UI_SELECTOR), lines: () => lines, overUi: (el) => el.matches(UI_SELECTOR), REPLIED_FADE, UNANSWERED_FADE, MAX_LINES, LINE_FADE };`);
+  // the jsdom page drives no world snapshot; the real page gets mcpMode from the world init/prefs. Pin normal so the
+  // hold and auto-close cases keep testing the upstream timing; the persistent-bubble cases opt into dev explicitly.
+  win.page.onOrder({ t: 'prefs', mcpMode: 'normal' });
   return { ...win.page, bubble: win.document.querySelector('#bubble'), bodyChanges, doc: win.document, sockets, win };
 }
 
@@ -475,6 +478,89 @@ describe('a fixed speech hold', () => {
     expect(p.bubble.textContent).toBe('Next');
     p.step(.2); p.step(.01);
     expect(p.bubble.classList.contains('ask')).toBe(true);
+  });
+});
+
+describe('dev mode keeps say bubbles on screen until a click', () => {
+  const click = (p, el = p.bubble) => el.dispatchEvent(new p.win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const typeOut = (p) => { p.step(.01); p.step(1); };
+  // the automatic hold of a short last beat is about 1.6 + chars*.07 s; forty seconds dwarfs it
+  const waitFarPastHold = (p) => { for (let i = 0; i < 40; i++) p.step(1); };
+  /** jsdom lays no satellite dimensions out; give them as the satellite suite does. */
+  const satelliteSize = (p) => Object.defineProperties(p.win.HTMLElement.prototype, {
+    offsetWidth: { configurable: true, get() { return this.id === 'bubble' ? 300 : this.parentElement?.id === 'satellites' ? 220 : 120; } },
+    offsetHeight: { configurable: true, get() { return this.id === 'bubble' ? 80 : this.parentElement?.id === 'satellites' ? 70 : 50; } },
+  });
+
+  it('holds the main say bubble far past the default hold in dev, then a click fades and closes it', async () => {
+    const p = page();
+    await expect.poll(() => p.sockets.length).toBe(1);
+    p.onOrder({ t: 'prefs', mcpMode: 'dev' });
+    p.onOrder({ t: 'say', id: 'd', beats: [{ text: '常驻' }] });
+    typeOut(p);
+    expect(p.bubble.textContent).toBe('常驻');
+    expect(p.bubble.hidden).toBe(false);
+    waitFarPastHold(p);
+    expect(p.bubble.hidden).toBe(false);
+    expect(p.bubble.classList.contains('fading')).toBe(false);
+    expect(p.bubble.textContent).toBe('常驻');
+    click(p);
+    expect(p.bubble.classList.contains('fading')).toBe(true);
+    expect(p.sockets.flatMap((s) => s.sent).filter((m) => m.t === 'skipped')).toEqual([{ t: 'skipped', id: 'd' }]);
+    p.step(p.LINE_FADE); p.step(.01);
+    expect(p.bubble.hidden).toBe(true);
+  });
+
+  it('auto-closes the same line on its default hold in normal mode', () => {
+    const p = page(); // page() pins the normal baseline, as the world snapshot would
+    p.onOrder({ t: 'say', id: 'n', beats: [{ text: '常驻' }] });
+    typeOut(p);
+    expect(p.bubble.textContent).toBe('常驻');
+    for (let i = 0; i < 30; i++) p.step(.2); // past the ~1.74 s automatic hold, with no click
+    expect(p.bubble.hidden).toBe(true);
+  });
+
+  it('holds a dev satellite speech bubble far past its hold, then a click fades and removes it', () => {
+    const p = page();
+    satelliteSize(p);
+    p.onOrder({ t: 'prefs', mcpMode: 'dev' });
+    p.onOrder({ t: 'satellite', phase: 'speech', beats: [{ text: '常驻卫星' }] });
+    p.step(.01); p.step(1);
+    const sat = p.doc.querySelector('#satellites > *');
+    expect(sat).toBeTruthy();
+    expect(sat.querySelector('.b-text').textContent).toBe('常驻卫星');
+    expect(sat.classList.contains('fading')).toBe(false);
+    waitFarPastHold(p);
+    expect(p.doc.querySelectorAll('#satellites > *')).toHaveLength(1);
+    expect(p.doc.querySelector('#satellites > *').classList.contains('fading')).toBe(false);
+    click(p, sat);
+    expect(sat.classList.contains('fading')).toBe(true);
+    for (let i = 0; i < 10; i++) p.step(.1);
+    expect(p.doc.querySelectorAll('#satellites > *')).toHaveLength(0);
+  });
+
+  it('does not reverse a finite hold that started in normal mode when switching to dev mid-hold', () => {
+    const p = page(); // normal baseline
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: '你好' }] });
+    typeOut(p); // typing finishes in normal: the finite automatic hold starts then
+    expect(p.bubble.textContent).toBe('你好');
+    p.onOrder({ t: 'prefs', mcpMode: 'dev' });
+    for (let i = 0; i < 30; i++) p.step(.2); // past the hold, no click: the started timer still closes it
+    expect(p.bubble.hidden).toBe(true);
+  });
+
+  it('leaves a dev-started hold infinite after switching to normal, because the start-time mode set it', () => {
+    const p = page();
+    p.onOrder({ t: 'prefs', mcpMode: 'dev' });
+    p.onOrder({ t: 'say', id: 'm', beats: [{ text: '常驻' }] });
+    typeOut(p); // hold starts in dev: Infinity, computed once when typing completes
+    expect(p.bubble.hidden).toBe(false);
+    p.onOrder({ t: 'prefs', mcpMode: 'normal' });
+    waitFarPastHold(p); // switching mode does not recompute the running hold
+    expect(p.bubble.hidden).toBe(false);
+    click(p);
+    p.step(p.LINE_FADE); p.step(.01);
+    expect(p.bubble.hidden).toBe(true);
   });
 });
 

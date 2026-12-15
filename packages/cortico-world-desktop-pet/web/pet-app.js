@@ -855,6 +855,11 @@ function headInUse() {
   return !!el && (sliding() || amongControls(cursor.at, el));
 }
 
+/** 一条 say 打字完成后的停留秒数;开发模式为 Infinity(不自动淡出,点击经 skipLine 关闭),普通模式为固定停留或按句长的自动值。 */
+function sayHold(auto) {
+  return prefs.mcpMode === 'dev' ? Infinity : (prefs.sayBubbleHoldSec || auto);
+}
+
 function stepDialog(dt) {
   if (!item && queue.length && at() && !at().busy && (!headInUse() || queue.some((q) => q.confirm))) startItem(queue.shift());
   const it = item;
@@ -889,7 +894,7 @@ function stepDialog(dt) {
       // the lines this answers fade a moment after its last line is written out (stepLines)
       if (last) it.writtenAt ??= T;
       const auto = (last ? 1.6 + b.text.length * .07 : .9 + b.text.length * .03) / prefs.bubbleSpeed;
-      it.holdUntil = T + (it.rush ? RUSH_HOLD : prefs.sayBubbleHoldSec || auto);
+      it.holdUntil = T + (it.rush ? RUSH_HOLD : sayHold(auto));
       it.extraHold = Math.max(0, prefs.sayBubbleHoldSec - auto);
     }
     return;
@@ -2017,7 +2022,7 @@ function stepSatellites(dt) {
       sat.beatDone = true;
       const last = sat.i === sat.beats.length - 1;
       const auto = (last ? 1.6 + b.text.length * .07 : .9 + b.text.length * .03) / prefs.bubbleSpeed;
-      sat.holdUntil = T + (prefs.sayBubbleHoldSec || auto);
+      sat.holdUntil = T + sayHold(auto);
     }
   }
   placeSatellites(dt);
