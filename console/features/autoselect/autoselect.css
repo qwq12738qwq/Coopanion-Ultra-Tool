@@ -20,6 +20,20 @@
 .autoselect-detail-facts { margin-top: 12px; }
 .autoselect-strategy { margin-top: 16px; font-size: 12px; line-height: 1.7; }
 .autoselect-foot { margin: 14px 2px 0; font-size: 12px; line-height: 1.6; }
-/* 失效条目弱化呈现：边框与名称降调、名称仍可读；状态行走供应商页既有 error 色（tone 规则在 styles.css）。 */
+/* 供应商页改为单标记卡片后，此页仍用旧行的名称/事实/状态结构，按自己的布局补齐样式。 */
+.provider-autoselect .connection-card { display:block; }
+.provider-autoselect .connection-name,
+.provider-autoselect .connection-status,
+.provider-autoselect .connection-secondary { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.provider-autoselect .connection-facts { display:flex; flex-wrap:wrap; gap:6px; }
+.provider-autoselect .connection-facts .kv { max-width:100%; }
+.provider-autoselect .connection-facts .kv-v { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-block:3px; margin-block:-3px; }
+.provider-autoselect .kv-kind { --kv-line:color-mix(in srgb,var(--ink-blue) 60%,transparent); }
+.provider-autoselect .kv-model { --kv-line:color-mix(in srgb,var(--accent-2) 75%,transparent); }
+.provider-autoselect .connection-status { font-size:12px; margin-top:14px; }
+.provider-autoselect .connection-secondary { font-size:11px; color:var(--ink-dim); }
+.provider-autoselect .connection-status[data-tone="active"] { color:var(--accent); }
+.provider-autoselect .connection-status[data-tone="error"], .provider-autoselect .connection-secondary[data-tone="error"] { color:var(--danger); }
+/* 失效条目弱化呈现：边框与名称降调、名称仍可读。 */
 .connection-card.is-unavailable { border-color: color-mix(in srgb, var(--border) 55%, transparent); }
 .connection-card.is-unavailable .connection-name { color: var(--ink-dim); }

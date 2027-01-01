@@ -11,6 +11,7 @@ export const S: Partial<typeof en> = {
   mcpNormal: 'MCP 일반',
   placeholder: (bot: string) => `${bot}에게 메시지 보내기…`,
   connecting: '연결하는 중…',
+  sendDisconnected: '메시지를 보내지 못했습니다. 연결이 복구되면 다시 보내세요.',
   empty: (bot: string) => `아직 ${bot}에게 한 말이 없습니다.`,
   older: '이전 대화',
   jumpBottom: '↓ 맨 아래로',
@@ -38,6 +39,8 @@ export const S: Partial<typeof en> = {
   computer: '컴퓨터 사용',
   steps: (n: number) => `${n}단계`,
   things: (n: number) => `${n}단계 완료`,
+  runs: (n: number) => `연속 동작 ${n}개`,
+  runsMine: (n: number) => `연속 동작 ${n}개를 했습니다`,
   seconds: (s: number) => `${s}초`,
   imagesUnseen: (bot: string) => `현재 모델은 이미지를 볼 수 없어 ${bot}에게는 보낸 이미지 수만 전달됩니다.`,
   touch: (t: Touch, b: string): string => {

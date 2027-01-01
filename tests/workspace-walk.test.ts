@@ -75,9 +75,10 @@ describe('工作区遍历补丁 0002', () => {
     expect(mem.listing('')).not.toContain('.mcp');
   });
 
-  it('vendor/cortico:悬空链接让 walkFiles 抛 ENOENT', async () => {
+  it('vendor/cortico:遍历中消失的文件跳过,不抛', async () => {
     const mem = await memoryOf(VENDORED, fixture(true));
-    expect(() => mem.walkFiles()).toThrow();
+    expect(() => mem.walkFiles()).not.toThrow();
+    expect(mem.walkFiles()).toContain('plain.txt');
   });
 
   /** list_files 工具本体:只差读哪份源码的 workspaceTools,handler 只认 host.memory。 */

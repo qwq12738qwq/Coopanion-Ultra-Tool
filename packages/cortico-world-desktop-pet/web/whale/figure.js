@@ -92,8 +92,13 @@ export async function createWhaleFigure(base = new URL('./', import.meta.url), o
   const schemeInfo = id => SCHEMES.find(sc => sc.id === id) || SCHEMES[0];
   // an outfit is its own part list: the maid dress is model.parts; another lists the parts it keeps from it and
   // its own, whose `src` is the texture file (drawn in the outfit's colours, which no scheme changes); an own part
-  // without `src` has a texture in every scheme, beside the maid dress's
-  const OUTFITS = model.outfits || [{ id: 'maid' }];
+  // without `src` has a texture in every scheme, beside the maid dress's. A `*` in `src` stands for the set of the
+  // outfit's colours that goes with the scheme (`colours`). `extends` names the outfit whose parts, pivots, colours
+  // and hanging pieces this one has, with its own `parts` added
+  const OUTFITS = (model.outfits || [{ id: 'maid' }]).map((o, _, all) => {
+    const from = all.find(b => b.id === o.extends);
+    return from ? { ...from, ...o, parts: [...from.parts, ...o.parts] } : o;
+  });
   const outfitInfo = id => OUTFITS.find(o => o.id === id) || OUTFITS[0];
   const pickOf = id => { const [c, o] = String(id ?? '').split('-'); return { scheme: schemeInfo(c).id, outfit: outfitInfo(o).id }; };
   const partsOf = id => outfitInfo(id).parts || model.parts;
@@ -106,8 +111,7 @@ export async function createWhaleFigure(base = new URL('./', import.meta.url), o
     const dir = sc === SCHEMES[0].id ? '' : `schemes/${sc}/`;
     const set = { tex: {}, img: {} };
     loaded[key] = Promise.all([
-      // an outfit's own part with a `src` is drawn in the outfit's colours
-      ...partsOf(of).map(async p => { set.tex[p.tex] = await load(asset(p.src || `${dir}tex/${p.tex}.png`)); }),
+      ...partsOf(of).map(async p => { set.tex[p.tex] = await load(asset(p.src?.replace('*', outfitInfo(of).colours?.[sc]) ?? `${dir}tex/${p.tex}.png`)); }),
       ...featNames.map(async n => { set.img[n] = await load(asset(`${dir}feat/${n}.png`)); }),
       // a scheme with `eyeHighlights` has each eye's highlights as their own sprite and an iris without them
       ...(schemeInfo(sc).eyeHighlights ? EYES.map(async k => { set.img[`${k}_hl`] = await load(asset(`${dir}feat/${k}_hl.png`)); }) : []),
@@ -515,10 +519,12 @@ export async function createWhaleFigure(base = new URL('./', import.meta.url), o
   // the ninja run leans her whole body forward from the soles, in a straight line: bent at the waist instead,
   // the bodice comes away from the skirt and its bow and the tops of the legs show at the waist
   let wTilt = 0, wLean = 0, facing = 1;
-  let finMood = 0, tailMood = 0, wagAmp = 0, sitK = 0, walkK = 0, runK = 0, swingK = 0;
+  let finMood = 0, tailMood = 0, wagAmp = 0, wagPhase = 0, sitK = 0, walkK = 0, runK = 0, swingK = 0;
   const groupTilt = (mode, tilt, lean) => tilt * wTilt + lean * wLean + runK * 14 * facing;
   const st = { z: {}, alpha: {} };
 
+  /** The running time (s) at which the tail's whip on a change of face stops growing. */
+  const WAG_WHIP_T = 60;
   // fins and tail by face: fins up (+) or drooping (-), tail wag size
   const MOOD = {
     happy: [.8, 1], love: [.9, 1], wink: [.5, .7], surprised: [1, .2], angry: [.9, .15], sad: [-1, 0], shy: [-.5, .3],
@@ -625,13 +631,17 @@ export async function createWhaleFigure(base = new URL('./', import.meta.url), o
     const flare = sp.skirtY.step(up * .8 + sitK * .6 + clamp(-lowV * .01, -.3, .6), dt);
     const [fm, wg] = MOOD[face] || MOOD.neutral;
     finMood = lerp(finMood, lerp(fm, -.6, shiver), ease(6, dt));
+    const wagWas = wagAmp;
     wagAmp = lerp(wagAmp, wg, ease(3, dt));
+    // a change of face whips the tail: the phase is t * (4 + 5 * wagAmp) summed per frame, with the part a moving
+    // wagAmp adds held at WAG_WHIP_T, past which it grows into a twitch
+    wagPhase += dt * (4 + 5 * wagAmp) + 5 * Math.min(t, WAG_WHIP_T) * (wagAmp - wagWas);
     tailMood = lerp(tailMood, mode === 'sleep' || face === 'sad' || face === 'cry' || face === 'scared' ? -1 : 0, ease(3, dt));
     // fast flutters go on after the springs, which would smooth them away
     const fins = sp.fins.step(finMood * 14 + sway * 10, dt) + (face === 'angry' ? 2.5 * Math.sin(t * 40) : 0) + flap * 13 * Math.sin(t * 26);
     const ahoge = sp.ahoge.step(-tiltVel * .12 - yawVel * .5 + sway * 18 + (face === 'surprised' ? -16 : 0) + (face === 'confused' ? 20 : 0) + (mode === 'sleep' ? 22 : 0) - hairY * 12, dt)
       + flap * 12 * Math.sin(t * 19);
-    const tail = sp.tail.step(sway * 14 + tailMood * 12, dt) + wagAmp * 13 * Math.sin(t * (4 + 5 * wagAmp)) + Math.sin(t * 1.3) * 3
+    const tail = sp.tail.step(sway * 14 + tailMood * 12, dt) + wagAmp * 13 * Math.sin(wagPhase) + Math.sin(t * 1.3) * 3
       + flap * 14 * Math.sin(t * 17);
 
     /* legs: the kit hands hip→foot segments sized for Coo; keep their angle (forward = foot to the right) */
@@ -880,7 +890,7 @@ export async function createWhaleFigure(base = new URL('./', import.meta.url), o
     reset() {
       endFade();
       for (const k in sp) { sp[k].x = 0; sp[k].v = 0; }
-      lastT = null; rootWas = {}; prevTilt = 0; prevYaw = 0; prevLow = 0; headTilt = 0; wTilt = 0; wLean = 0; finMood = 0; tailMood = 0; wagAmp = 0; sitK = 0; walkK = 0; runK = 0; swingK = 0;
+      lastT = null; rootWas = {}; prevTilt = 0; prevYaw = 0; prevLow = 0; headTilt = 0; wTilt = 0; wLean = 0; finMood = 0; tailMood = 0; wagAmp = 0; wagPhase = 0; sitK = 0; walkK = 0; runK = 0; swingK = 0;
       prevLook = null; prevShut = 0; Object.assign(hl, { dx: 0, dy: 0, scale: 1, quiver: 0, alpha: 1 });
     },
     /** Loads every scheme's and outfit's textures, so later switches are immediate. */

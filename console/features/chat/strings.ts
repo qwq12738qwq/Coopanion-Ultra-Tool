@@ -20,6 +20,7 @@ const zh = {
   mcpNormal: 'MCP 普通模式',
   placeholder: (bot: string) => `给 ${bot} 发消息…`,
   connecting: '正在连接…',
+  sendDisconnected: '消息未发送。连接恢复后请再次发送。',
   empty: (bot: string) => `还没有和 ${bot} 说过话。`,
   older: '更早的对话',
   jumpBottom: '↓ 回到底部',
@@ -47,6 +48,8 @@ const zh = {
   computer: '操作电脑',
   steps: (n: number) => `${n} 步`,
   things: (n: number) => `完成了 ${n} 项操作`,
+  runs: (n: number) => `连续 ${n} 个动作`,
+  runsMine: (n: number) => `你连续做出了 ${n} 个动作`,
   seconds: (s: number) => `${s} 秒`,
   imagesUnseen: (bot: string) => `现在的模型看不到图片，${bot} 只会知道你发了几张图。`,
   touch: (t: Touch, b: string): string => {
@@ -75,6 +78,7 @@ export const en: typeof zh = {
   mcpNormal: 'MCP normal',
   placeholder: (bot: string) => `Message ${bot}…`,
   connecting: 'Connecting…',
+  sendDisconnected: 'Message not sent. Send it again once the connection is back.',
   empty: (bot: string) => `Nothing said to ${bot} yet.`,
   older: 'Earlier',
   jumpBottom: '↓ Back to bottom',
@@ -102,6 +106,8 @@ export const en: typeof zh = {
   computer: 'Using the computer',
   steps: (n: number) => `${n} step${n === 1 ? '' : 's'}`,
   things: (n: number) => `${n} step${n === 1 ? '' : 's'} done`,
+  runs: (n: number) => `${n} actions in a row`,
+  runsMine: (n: number) => `You did ${n} actions in a row`,
   seconds: (s: number) => `${s} s`,
   imagesUnseen: (bot: string) => `The current model cannot see images; ${bot} only learns how many you sent.`,
   touch: (t: Touch, b: string): string => {

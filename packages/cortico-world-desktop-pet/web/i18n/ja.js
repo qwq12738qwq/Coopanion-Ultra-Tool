@@ -93,6 +93,7 @@ export default {
   // the dressing page
   'dress.title': '着せ替え',
   'dress.preview': 'プレビュー',
+  'dress.livePreview': '動くプレビュー',
   'dress.figure': 'アバター',
   'dress.size': 'サイズ',
   'dress.palette': '配色',

@@ -719,7 +719,7 @@ describe('past reasoning on a Chat endpoint', () => {
 });
 
 describe('the pastReasoning setting', () => {
-  it('is offered in the protocol block, validated and normalized', () => {
+  it('is offered in the config group, validated and normalized', () => {
     const group = COO.config('x', entry(), 'zh')[0]!;
     const property = group.schema.properties!['providers.x.options.pastReasoning'];
     expect(property).toMatchObject({ type: 'string', enum: ['', ...PAST_REASONING_MODES] });
@@ -730,6 +730,19 @@ describe('the pastReasoning setting', () => {
     expect(pastReasoningOf(entry({ options: { pastReasoning: 'nope' } }))).toBeUndefined();
     expect(turnWindowOf(entry({ options: { turnWindow: 4 } }))).toBe(4);
     expect(turnWindowOf(entry())).toBe(DEFAULT_TURN_WINDOW);
+  });
+
+  it('places every option its config declares in the editor layout', () => {
+    const host = {
+      language: 'en' as const, entries: () => [],
+      instance: () => { throw new Error('no instance'); }, save: () => {},
+    };
+    const layout = COO.webUi!(host).layout!;
+    const placed = new Set(layout.flatMap((group) => group.items).flatMap((item) => ('option' in item ? [item.option] : [])));
+    const declared = Object.keys(COO.config('x', entry(), 'en')[0]!.schema.properties!)
+      .map((path) => path.split('.options.')[1]!);
+    expect(declared).toContain('pastReasoning');
+    for (const name of declared) expect(placed.has(name), name).toBe(true);
   });
 
   it('lets an explicit turnWindow win over the model window, and adapts when unset', () => {
