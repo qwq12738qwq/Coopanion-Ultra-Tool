@@ -11,6 +11,7 @@ export const S: Partial<typeof en> = {
   mcpNormal: 'MCP 普通模式',
   placeholder: (bot: string) => `給 ${bot} 傳訊息…`,
   connecting: '正在連線…',
+  sendDisconnected: '訊息未傳送。連線恢復後請再次傳送。',
   empty: (bot: string) => `還沒有和 ${bot} 說過話。`,
   older: '更早的對話',
   jumpBottom: '↓ 回到底部',
@@ -38,6 +39,8 @@ export const S: Partial<typeof en> = {
   computer: '操作電腦',
   steps: (n: number) => `${n} 步`,
   things: (n: number) => `完成了 ${n} 項操作`,
+  runs: (n: number) => `連續 ${n} 個動作`,
+  runsMine: (n: number) => `你連續做出了 ${n} 個動作`,
   seconds: (s: number) => `${s} 秒`,
   imagesUnseen: (bot: string) => `目前的模型看不到圖片，${bot} 只會知道你傳了幾張圖。`,
   touch: (t: Touch, b: string): string => {

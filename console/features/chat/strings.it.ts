@@ -11,6 +11,7 @@ export const S: Partial<typeof en> = {
   mcpNormal: 'MCP normale',
   placeholder: (bot: string) => `Scrivi a ${bot}…`,
   connecting: 'Connessione…',
+  sendDisconnected: 'Messaggio non inviato. Invialo di nuovo quando torna la connessione.',
   empty: (bot: string) => `Non hai ancora detto niente a ${bot}.`,
   older: 'Precedenti',
   jumpBottom: '↓ Torna in fondo',
@@ -38,6 +39,8 @@ export const S: Partial<typeof en> = {
   computer: 'Usa il computer',
   steps: (n: number) => `${n} ${n === 1 ? 'passaggio' : 'passaggi'}`,
   things: (n: number) => `${n} ${n === 1 ? 'passaggio completato' : 'passaggi completati'}`,
+  runs: (n: number) => `${n} azioni di fila`,
+  runsMine: (n: number) => `Hai fatto ${n} azioni di fila`,
   seconds: (s: number) => `${s} s`,
   imagesUnseen: (bot: string) => `Il modello attuale non vede le immagini; ${bot} sa solo quante ne hai inviate.`,
   touch: (t: Touch, b: string): string => {

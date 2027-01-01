@@ -11,6 +11,7 @@ export const S: Partial<typeof en> = {
   mcpNormal: 'MCP 通常',
   placeholder: (bot: string) => `${bot} にメッセージを送信…`,
   connecting: '接続しています…',
+  sendDisconnected: 'メッセージは送信されませんでした。接続が戻ったらもう一度送信してください。',
   empty: (bot: string) => `${bot} とはまだ話していません。`,
   older: '以前の会話',
   jumpBottom: '↓ 一番下へ',
@@ -38,6 +39,8 @@ export const S: Partial<typeof en> = {
   computer: 'コンピューターを操作中',
   steps: (n: number) => `${n} ステップ`,
   things: (n: number) => `${n} 件の操作を完了`,
+  runs: (n: number) => `連続 ${n} 件の動作`,
+  runsMine: (n: number) => `連続 ${n} 件の動作をしました`,
   seconds: (s: number) => `${s} 秒`,
   imagesUnseen: (bot: string) => `現在のモデルは画像を見られません。${bot} には送った枚数だけが伝わります。`,
   touch: (t: Touch, b: string): string => {
